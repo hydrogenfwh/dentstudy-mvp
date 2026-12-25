@@ -33,19 +33,8 @@ class GugaAvatar extends StatefulWidget {
 class _GugaAvatarState extends State<GugaAvatar> {
   final _images = <String, ui.Image>{};
   final _loading = <String>{};
-  String? _displayed;
-  GugaPose _displayedPose = GugaPose.idle;
-  bool _failed = false;
-  static const _keys = [
-    'idle-body',
-    'idle-wing',
-    'pet',
-    'sleep-mouth',
-    'praise-rig-body-v1',
-    'thinking',
-    'answer',
-    'drag'
-  ];
+  GugaPose? _displayedPose;
+  bool _settled = false;
   static String _key(GugaPose pose) => switch (pose) {
         GugaPose.idle => 'idle-body',
         GugaPose.sleep => 'sleep-mouth',
@@ -56,32 +45,53 @@ class _GugaAvatarState extends State<GugaAvatar> {
   @override
   void initState() {
     super.initState();
-    for (final key in _keys) {
-      _load(key);
+    _loadPose(widget.pose);
+  }
+
+  void _loadPose(GugaPose pose) {
+    if (pose == GugaPose.idle || pose == GugaPose.praise) {
+      _load('idle-wing');
     }
+    _load(_key(pose));
   }
 
   @override
   void didUpdateWidget(covariant GugaAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pose != widget.pose) _presentWhenReady();
+    if (oldWidget.pose != widget.pose) {
+      _settled = false;
+      _loadPose(widget.pose);
+      _presentWhenReady();
+    }
   }
 
+  // Wait for the wing while it is loading. If it fails, both painters
+  // can still draw the body without that optional layer.
+  bool _canDraw(GugaPose pose) =>
+      _images.containsKey(_key(pose)) &&
+      (pose != GugaPose.idle && pose != GugaPose.praise ||
+          !_loading.contains('idle-wing'));
+
   void _presentWhenReady() {
-    final key = _key(widget.pose);
-    if (!_images.containsKey(key) ||
-        ((widget.pose == GugaPose.idle || widget.pose == GugaPose.praise) &&
-            !_images.containsKey('idle-wing'))) return;
-    if (_displayed == key) return;
-    if (_displayed != key) {
-      setState(() {
-        _displayed = key;
-        _displayedPose = widget.pose;
-      });
+    final pose = widget.pose;
+    final key = _key(pose);
+    if (_loading.contains(key) || (_images.containsKey(key) && !_canDraw(pose))) {
+      return;
     }
+    // A failed pose still needs to start the interaction timeout. Keep the
+    // previous drawing or use the first available pose on a cold start.
+    final next = _canDraw(pose)
+        ? pose
+        : _displayedPose ?? GugaPose.values.where(_canDraw).firstOrNull;
+    final notify = !_settled;
+    if (!notify && next == _displayedPose) return;
+    setState(() {
+      _displayedPose = next;
+      _settled = true;
+    });
+    if (!notify) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _displayed == _key(widget.pose))
-        widget.onPoseReady?.call();
+      if (mounted && widget.pose == pose) widget.onPoseReady?.call();
     });
   }
 
@@ -90,21 +100,23 @@ class _GugaAvatarState extends State<GugaAvatar> {
     ui.Codec? codec;
     try {
       final data = await rootBundle.load('assets/guga/guga-$key.png');
+      if (!mounted) return;
       codec = await ui.instantiateImageCodec(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
           targetWidth: 512);
+      if (!mounted) return;
       final frame = await codec.getNextFrame();
       if (!mounted) {
         frame.image.dispose();
         return;
       }
       _images[key] = frame.image;
-      _presentWhenReady();
     } catch (_) {
-      if (mounted && key == _key(widget.pose)) setState(() => _failed = true);
+      // A settled key with no decoded image falls back in _presentWhenReady.
     } finally {
       codec?.dispose();
       _loading.remove(key);
+      if (mounted) _presentWhenReady();
     }
   }
 
@@ -118,25 +130,25 @@ class _GugaAvatarState extends State<GugaAvatar> {
 
   @override
   Widget build(BuildContext context) {
-    final image = _images[_displayed];
-    final ready = _displayed == _key(widget.pose);
+    final pose = _displayedPose;
+    final image = pose == null ? null : _images[_key(pose)];
     return Semantics(
         image: true,
         label: '咕嘎，口腔备考搭子',
         child: Stack(fit: StackFit.expand, children: [
-          if (image != null)
+          if (pose != null && image != null)
             CustomPaint(
                 key: ValueKey(
-                    'guga-rendered-${ready ? widget.pose.name : _displayed}'),
+                    'guga-rendered-${pose == widget.pose ? pose.name : _key(pose)}'),
                 painter: _GugaPainter(
                     image: image,
-                    pose: _displayedPose,
+                    pose: pose,
                     wing: _images['idle-wing'],
                     motion: widget.motion,
                     reduced: widget.reducedMotion,
-                    sleepNudge: widget.sleepNudge)),
-          if (_failed && image == null)
-            const Center(child: Icon(Icons.broken_image_outlined)),
+                    sleepNudge: widget.sleepNudge))
+          else
+            const Center(child: Icon(Icons.smart_toy_outlined)),
         ]));
   }
 }

@@ -109,6 +109,7 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
     final value = option ?? answers[question.id];
     if (value == null || value.isEmpty) return;
     final correct = value == question.answer;
+    var positionSaved = false;
     setState(() {
       busy = true;
       answers[question.id] = value;
@@ -126,13 +127,14 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
       if (!correct) {
         setState(() => revealed = true);
       } else if (index + 1 < widget.questions.length) {
-        setState(() => index++);
+        // The explicit capture below owns this transition. Using the
+        // auto-saving setState here would queue the same checkpoint twice.
+        super.setState(() => index++);
         // The review event is durable before this point. Make the matching
         // position durable as well before another answer can be accepted.
-        await widget.journal.capture(snapshot());
-        if (widget.journal.error != null) {
-          throw Exception(widget.journal.error);
-        }
+        final error = await widget.journal.capture(snapshot());
+        if (error != null) throw Exception(error);
+        positionSaved = true;
       } else {
         setState(() => revealed = true);
         await widget.journal.finish(snapshot());
@@ -144,7 +146,15 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
             .showSnackBar(SnackBar(content: Text('保存失败，请重试：$error')));
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        if (positionSaved) {
+          // busy is UI-only. The position is already durable.
+          super.setState(() => busy = false);
+        } else {
+          // Keep the original autosave on feedback and after a failed write.
+          setState(() => busy = false);
+        }
+      }
     }
   }
 
@@ -156,21 +166,27 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
         current.id != question.id) {
       return;
     }
-    if (index + 1 < widget.questions.length) {
-      setState(() {
-        index++;
-        revealed = false;
-      });
-      await widget.journal.capture(snapshot());
-      if (widget.journal.error != null) {
-        throw Exception(widget.journal.error);
-      }
-      return;
-    }
-    setState(() => busy = true);
+    super.setState(() => busy = true);
     try {
-      await widget.journal.finish(snapshot());
-      if (mounted) setState(() => finished = true);
+      if (index + 1 < widget.questions.length) {
+        // Keep the current explanation available if the next position cannot
+        // be saved. The review itself was already committed by answer().
+        final error = await widget.journal.capture({
+          ...snapshot(),
+          'index': index + 1,
+          'revealed': false,
+        });
+        if (error != null) throw Exception(error);
+        if (mounted) {
+          super.setState(() {
+            index++;
+            revealed = false;
+          });
+        }
+      } else {
+        await widget.journal.finish(snapshot());
+        if (mounted) super.setState(() => finished = true);
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -186,8 +202,7 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
     if (finished) return true;
     super.setState(() => busy = true);
     try {
-      await widget.journal.capture(snapshot());
-      final error = widget.journal.error;
+      final error = await widget.journal.capture(snapshot());
       if (error == null) return true;
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -252,6 +267,7 @@ class _SpeedStudySessionState extends State<SpeedStudySession> {
         ),
         body: PracticeScrollView(
           page: (finished, finished ? null : displayed.id, isViewingHistory),
+          revealResult: !finished && revealed && !isViewingHistory,
           children: finished
               ? [SessionSummary(journal: widget.journal)]
               : _questionView(context),

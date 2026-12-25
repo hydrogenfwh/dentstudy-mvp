@@ -6,12 +6,17 @@ API 默认 `http://127.0.0.1:8787`，JSON UTF-8。线上浏览器通过 `https:/
 | --- | --- | --- |
 | GET | `/health` | 服务版本与状态 |
 | GET | `/v1/questions` | 完整题库，用于本地缓存 |
+| GET | `/v1/school-exams/access` | 院校真题阅读范围。返回北京时间自然年 `year`、会员状态 `vip`、可读正文哈希数组 `allowed`。访客与非 VIP 可读当年及前两年。年份不明或跨出范围的合辑仅 VIP 可读。 |
+| GET | `/v1/school-exams/body/{sha256}.json` | 按当前会话重新检查权限。成功返回 `{id,text}`，受限时返回 403，未知正文返回 404，私有库不可用返回 503。响应不缓存。 |
 | GET | `/v1/vip/plans` | 仅服务器绑定的支付作者读取套餐目录；价格、期限和首月说明由服务端固定返回，不创建订单 |
 | POST | `/v1/auth/register` | `{email,password}` → `{token,userId,email}` |
 | POST | `/v1/auth/login` | 同上 |
+| POST | `/v1/auth/forgot-password` | 匿名请求 `{email}`。邮箱格式无效返回 400，未配置发信返回 503。其余请求统一返回 200 和 `{ok:true}`，不代表邮件已送达。 |
+| GET | `/v1/auth/reset-password` | 独立 HTML 重设页。随机令牌只放在链接的片段中，页面读取后清除。GET 不会修改账号。 |
+| POST | `/v1/auth/reset-password` | 匿名提交 `{token,password}`。密码 10 至 200 个字符，成功后旧会话失效，返回 `{ok:true}`。过期或已用的链接统一返回 400 和 `invalid_link`。 |
 | POST | `/v1/auth/logout` | `{}`，撤销当前 token |
 | POST | `/v1/account/delete` | 当前登录账号 `{password,confirmation:"DELETE"}` → `{ok:true,deleted:true,fileCleanupPending:bool}`；永久删除当前账号，不接受目标用户 ID |
-| POST | `/v1/sync` | `{events:[...]}`，最多 500 条；返回完整快照 |
+| POST | `/v1/sync` | `{events:[...]}`，最多 500 条。可传 `deferMissingQuestions: true` 暂缓已下架题目的事件。响应中的 `deferredEventIds` 应保留在本机队列，等下次同步再试。 |
 | GET | `/v1/state` | 返回当前账号快照 |
 | POST | `/v1/question-bank-submissions` | 登录后提交 `{filename,content}`；仅 `.json`，原文件最大 12 MB |
 | POST | `/v1/ai/question-bank/prepare` | 登录后提交 `{text,name,subject,chapter,mode}`，将 Word/TXT 已提取的文字整理为待审核 JSON；最多 6 万字、每账号每日 3 次 |
@@ -32,7 +37,7 @@ API 默认 `http://127.0.0.1:8787`，JSON UTF-8。线上浏览器通过 `https:/
 | POST | `/v1/notifications/read` | `{ids?}`；省略 `ids` 时标记本人全部通知已读，指定时最多 100 条 |
 | GET | `/v1/conversations` | 登录后返回已接受好友的私信会话及未读数 |
 | GET / POST | `/v1/conversations/{friendId}/messages` | 仅已接受好友可读取或发送；POST `{body}` 限 1–1000 字，按发送人每会话限速每秒一条 |
-| GET | `/v1/admin/users` | 仅作者可见用户资料和邮箱；返回 `users`（最多 1000 条）、实际注册账号总数 `totalCount` |
+| GET | `/v1/admin/users` | 仅作者可见用户资料和邮箱；返回 `users`（最多 1000 条）、实际注册账号总数 `totalCount`。每条的 `passwordResetStatus` 为 null、pending、completed 或 expired，不返回链接或密码。 |
 | POST | `/v1/comments/{id}/delete` | `{}`；仅发布者可删除自己的评论。清除正文与赞踩，保留他人回复所需的占位关系；评论列表返回 `canDelete`、`deletedAt` |
 | GET | `/v1/admin/comments?offset=0` | 仅作者可见评论管理，含发布者邮箱、昵称、题目 ID/题干/章节、评论和时间；每页 50 条，返回 `totalCount`、`nextOffset` |
 | GET | `/v1/admin/payment-preview` | 仅作者查看支付配置预览；不创建订单，也不代表支付已开通 |
@@ -118,7 +123,7 @@ AI 整理使用服务器受限环境变量中的阿里云百炼 API Key，客户
 - 签到、题库上传、同步接口在同一事务中记奖励，返回 `stoneRewards`；前端提示“获得1羟基磷灰石”，每个奖励 ID 在当前会话只显示一次。响应丢失不会重复入账，可在钱包查看。
 - 签到每日 +1；连续每满 7 天额外 +7，断签重新计数。学习和复习分别每天首次达到目标 +1；分享每天首次 +1。上传有效新内容每份 +1、每日最多 +3；题目内容相同但换文件名、题目 ID、排版或顺序不重复奖励。未授奖的重复上传不会隔日补领。
 - 按服务器北京时间划分日期，不追溯补发历史学习奖励。学习目标在当天首次同步时按服务器已有目标与题库冻结：新题目标不超过可学新题数；复习目标不超过当天到期题数，无限复习时需完成全部到期题。零任务不领奖、同题重复作答不累计、本机私有题库不计。`/v1/sync` 增加 `mode`，限定考研/本科期末/执医；更换方向不重置当天奖励目标。
-- `POST /v1/stones/redeem`：`planId/requestKey/expectedPriceFen`。由服务端计算价格，以整数分计算 `1 stone = 2 fen`；¥6.90 对应 345 颗。要求余额足够且交易编号幂等；余额扣减、兑换订单与 VIP 授予原子提交。首月优惠仍沿用既有价格，石头兑换同样消耗首月资格。客户端保存未确认的请求编号用于断网重试。
+- `POST /v1/stones/redeem`：`planId/requestKey/expectedPriceFen`。由服务端计算价格，以整数分计算 `1 stone = 2 fen`；月卡首月 ¥9.90 对应 495 颗，续月 ¥15.90 对应 795 颗。要求余额足够且交易编号幂等；余额扣减、兑换订单与 VIP 授予原子提交。全额兑换月卡也会消耗首月资格。客户端保存未确认的请求编号用于断网重试。
 - `POST /v1/payments/alipay/checkout` 增加可选 `stoneCount`（默认 0）、`expectedPriceFen`。组合支付创建订单时预扣石头，支付宝仅支付剩余金额；全额石头走兑换接口。重复请求沿用原订单，不能改变原抵扣数量。签名支付回调/查单成功后授予 VIP，不再次扣石头。只有已核验的订单关闭或退款才返还石头，不能按客户端超时擅自解冻。
 - 钱包显示待支付订单，支持查询结果与请求关闭。未被支付平台确认关闭的订单可能持续预扣，应继续核验或人工处理，不可直接改余额。
 - `DENTSTUDY_STONE_REDEMPTIONS_OPEN=true` 独立开放全石头兑换，默认关闭。组合支付继续服从原有 `DENTSTUDY_MEMBERSHIP_PURCHASES_OPEN`、商户配置、支付宝 live 开关及作者身份限制，**未开放普通用户现金支付**。原生端不展示可执行的网页支付宝支付操作；原生上架支付方案仍须另行实现与验收。

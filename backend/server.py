@@ -16,6 +16,11 @@ import time
 import threading
 import stones
 import livliv
+import teeth_access
+import lecture_access
+import school_exams
+import password_reset
+import reset_mail
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -84,6 +89,9 @@ WECHAT_PAYMENTS_LIVE = (
 MEMBERSHIP_PURCHASES_OPEN = (
     os.environ.get('DENTSTUDY_MEMBERSHIP_PURCHASES_OPEN', '').strip().lower()
     == 'true')
+# Customer checkout is independent of author-only finance tools and WeChat.
+ALIPAY_SELF_SERVICE = (
+    os.environ.get('DENTSTUDY_ALIPAY_SELF_SERVICE', '').strip().lower() == 'true')
 STONE_REDEMPTIONS_OPEN = (
     os.environ.get('DENTSTUDY_STONE_REDEMPTIONS_OPEN', '').strip().lower() == 'true')
 ALIPAY_APP_ID = os.environ.get('DENTSTUDY_ALIPAY_APP_ID', '').strip()
@@ -113,11 +121,11 @@ WECHAT_PAY_NOTIFY_URL = os.environ.get('DENTSTUDY_WECHAT_PAY_NOTIFY_URL', '').st
 WECHAT_PAY_GATEWAY = os.environ.get(
     'DENTSTUDY_WECHAT_PAY_GATEWAY', 'https://api.mch.weixin.qq.com').rstrip('/')
 VIP_PLAN_SPECS = {
-    'month': {'name': '月卡', 'months': 1, 'price': 690, 'intro_price': 100},
-    'quarter': {'name': '季卡', 'months': 3, 'price': 1_590},
-    'half_year': {'name': '半年卡', 'months': 6, 'price': 2_890},
-    'year': {'name': '年卡', 'months': 12, 'price': 4_590},
-    'lifetime': {'name': '终身 VIP', 'months': None, 'price': 8_990},
+    'month': {'name': '月卡', 'months': 1, 'price': 1_590, 'intro_price': 990},
+    'quarter': {'name': '季卡', 'months': 3, 'price': 3_590},
+    'half_year': {'name': '半年卡', 'months': 6, 'price': 5_990},
+    'year': {'name': '年卡', 'months': 12, 'price': 8_990},
+    'lifetime': {'name': '终身 VIP', 'months': None, 'price': 23_900},
 }
 BEIJING = ZoneInfo('Asia/Shanghai')
 
@@ -413,7 +421,7 @@ def xiaochi_system_instruction(companion='xiaochi'):
         '8. 羟基磷灰石（也可简称“石头”）是站内不可转让的努力积分，不是现金、不能'
         '提现或转赠。入口在“我的”资料卡中的牙齿金币图标；钱包可看余额、明细、'
         '规则、排行榜和暂未上架的石头商城。每颗可抵扣 ¥0.02，仅用于站内 VIP 兑换或'
-        '组合支付；例如 ¥6.90 全额兑换需 345 颗。支付金额、可用余额和扣减均以服务器'
+        '组合支付。支付金额、可用余额和扣减均以服务器'
         '最终结果为准，不能承诺未显示的兑换、退款或到账。\n'
         '9. 石头奖励统一按北京时间结算：每日签到 +1；连续签到每满 7 天额外 +7，'
         '断签后重新计算。只可补签过去未签到日期，不能补未来或已签到日期；每次消耗'
@@ -563,6 +571,13 @@ def payment_order_summary(order):
     }
 
 
+def payment_order_total_fen(order):
+    # Pre-discount orders migrated without a total. Keep their original price.
+    if order['total_fen'] is None:
+        return order['amount_fen'] + order['stone_count'] * stones.FEN_PER_STONE
+    return order['total_fen']
+
+
 def pending_payment_order(db, uid):
     """Return the buyer's one locally pending payment order, if any.
 
@@ -611,7 +626,7 @@ def beijing_today():
 
 
 def vip_plan_catalog(db=None, uid=None):
-    """Return fixed-term choices; reserve the ¥1 intro month after payment."""
+    """Quote the first monthly purchase once, including across price changes."""
     intro_available = True
     if db is not None and uid is not None:
         used = db.execute('''SELECT 1 FROM payment_orders
@@ -626,8 +641,9 @@ def vip_plan_catalog(db=None, uid=None):
         price = (spec['intro_price'] if plan_id == 'month' and intro_available
                  else spec['price'])
         if plan_id == 'month':
-            description = ('首月 ¥1；之后每月 ¥6.9，手动续费，不自动扣款'
-                           if intro_available else '每月 ¥6.9，手动续费，不自动扣款')
+            renewal = f"每月 ¥{alipay_amount(spec['price'])}，手动续费，不自动扣款"
+            description = (f'首月 ¥{alipay_amount(price)}，之后{renewal}'
+                           if intro_available else renewal)
         elif plan_id == 'lifetime':
             description = '一次付费，永久有效，不自动续费'
         else:
@@ -1158,7 +1174,15 @@ def alipay_signed_params(method, biz_content, config, *, notify_url=None,
     return params
 
 
-def alipay_page_pay_url(order_id, amount_fen, plan_name, config):
+def alipay_deadline(order):
+    # Retrying the same order must not restart the payment window.
+    created = datetime.fromisoformat(order['created_at'].replace('Z', '+00:00'))
+    if created.tzinfo is None:
+        raise PaymentUnavailable('订单创建时间无法核实')
+    return created.astimezone(BEIJING) + timedelta(minutes=30)
+
+
+def alipay_page_pay_url(order_id, amount_fen, plan_name, config, expires):
     params = alipay_signed_params(
         'alipay.trade.page.pay',
         {
@@ -1166,7 +1190,7 @@ def alipay_page_pay_url(order_id, amount_fen, plan_name, config):
             'product_code': 'FAST_INSTANT_TRADE_PAY',
             'total_amount': alipay_amount(amount_fen),
             'subject': f'DentStudy VIP {plan_name}',
-            'timeout_express': '30m',
+            'time_expire': expires,
             'seller_id': config['seller_id'],
         },
         config, notify_url=config['notify_url'],
@@ -1174,7 +1198,7 @@ def alipay_page_pay_url(order_id, amount_fen, plan_name, config):
     return f"{config['gateway']}?{urlencode(params)}"
 
 
-def alipay_wap_pay_url(order_id, amount_fen, plan_name, config):
+def alipay_wap_pay_url(order_id, amount_fen, plan_name, config, expires):
     """Return a signed mobile-web cashier URL for an existing order.
 
     The order remains the same server-side intent used by desktop checkout;
@@ -1189,7 +1213,7 @@ def alipay_wap_pay_url(order_id, amount_fen, plan_name, config):
             'product_code': 'QUICK_WAP_WAY',
             'total_amount': alipay_amount(amount_fen),
             'subject': f'DentStudy VIP {plan_name}',
-            'timeout_express': '30m',
+            'time_expire': expires,
             'seller_id': config['seller_id'],
         },
         config, notify_url=config['notify_url'],
@@ -1205,10 +1229,12 @@ def call_alipay_api(method, biz_content, config, *, allowed_sub_codes=()):
         headers={'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8'},
         method='POST')
     try:
-        with urlrequest.urlopen(request, timeout=20) as response:
+        # A close may require a query, a close and one recovery query.
+        timeout = 12 if method in ('alipay.trade.query', 'alipay.trade.close') else 20
+        with urlrequest.urlopen(request, timeout=timeout) as response:
             raw = response.read().decode('utf-8')
     except (urlerror.HTTPError, urlerror.URLError, TimeoutError,
-            UnicodeError) as error:
+            UnicodeError, OSError) as error:
         raise PaymentUnavailable('支付宝通道暂时不可用，请稍后重试') from error
     response_name = method.replace('.', '_') + '_response'
     try:
@@ -1526,12 +1552,18 @@ def initialize():
         db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_refund_request
                       ON payment_orders(refund_request_no)
                       WHERE refund_request_no IS NOT NULL''')
-        db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_month_intro_once
-                      ON payment_orders(user_id)
-                      WHERE membership_plan='month' AND amount_fen=100
-                      AND status IN ('created','paid')''')
         initialize_deletion(db)
+        password_reset.initialize(db)
+        reset_mail.initialize(db)
         stones.initialize(db, LEARNING_RECORDS_RESET_AT or None)
+        # Enforce one intro across pricing eras. Compare the original gross
+        # amount, never the cash left after tokens. Legacy totals may be NULL.
+        db.execute('''CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_month_intro_v2
+                      ON payment_orders(user_id)
+                      WHERE membership_plan='month'
+                        AND COALESCE(total_fen, amount_fen + 2 * stone_count) IN (100, 990)
+                        AND status IN ('created','paid')''')
+        db.execute('DROP INDEX IF EXISTS payment_orders_month_intro_once')
         cleanup_deleted_files(db, SUBMISSIONS)
 
 
@@ -1627,7 +1659,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Access-Control-Max-Age', '86400')
         self.end_headers()
 
-    def respond(self, status, payload, *, room_cookie=None):
+    def respond(self, status, payload, *, room_cookie=None, teeth_cookie=None):
         data = json.dumps(payload, ensure_ascii=False).encode()
         self.send_response(status)
         origin = self.cors_origin()
@@ -1635,6 +1667,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Access-Control-Allow-Origin', origin)
         if room_cookie is not None:
             self.send_header('Set-Cookie', room_cookie)
+        if teeth_cookie is not None:
+            self.send_header('Set-Cookie', teeth_cookie)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
@@ -2555,13 +2589,10 @@ class Handler(BaseHTTPRequestHandler):
             'id': pending['id'], 'provider': pending['provider'],
             'cashFen': pending['amount_fen'], 'stones': pending['stone_count'],
             'planId': pending['membership_plan']}
-        result['mixedPaymentOpen'] = False
-        if is_payment_author_user(db, uid) and MEMBERSHIP_PURCHASES_OPEN:
-            try:
-                alipay_config()
-                result['mixedPaymentOpen'] = True
-            except PaymentUnavailable:
-                pass
+        author = self.is_payment_author(db, uid)
+        result['cashPaymentOpen'] = ((author or ALIPAY_SELF_SERVICE) and
+                                     self.alipay_available(db, uid))
+        result['mixedPaymentOpen'] = author and result['cashPaymentOpen']
         return result
 
     def stone_redeem(self, db, uid, data):
@@ -2609,21 +2640,22 @@ class Handler(BaseHTTPRequestHandler):
         db.commit()
         return {'orderId': order_id, 'stones': count, 'balance': stones.balance(db, uid)}
 
-    def alipay_offer(self, db, uid):
-        """Return only the buyer-facing facts that are safe to expose."""
-        self.require_payment_author(db, uid)
-        available = True
+    def alipay_available(self, db, uid):
+        if not MEMBERSHIP_PURCHASES_OPEN:
+            return False
         try:
             alipay_config()
         except PaymentUnavailable:
-            available = False
-        membership = db.execute('''SELECT status,expires_at FROM vip_memberships
-                WHERE user_id=?''', (uid,)).fetchone()
-        is_perpetual = bool(membership and membership['status'] == 'active'
-                            and membership['expires_at'] is None)
+            return False
+        return db.execute('''SELECT 1 FROM vip_memberships
+                WHERE user_id=? AND status='active' AND expires_at IS NULL''',
+                          (uid,)).fetchone() is None
+
+    def alipay_offer(self, db, uid):
+        if not ALIPAY_SELF_SERVICE:
+            self.require_payment_author(db, uid)
         return {
-            'available': (MEMBERSHIP_PURCHASES_OPEN and available and
-                          not is_perpetual),
+            'available': self.alipay_available(db, uid),
             'provider': 'alipay',
             'plans': vip_plan_catalog(db, uid),
             'isVip': self.has_active_vip(db, uid),
@@ -2758,15 +2790,22 @@ class Handler(BaseHTTPRequestHandler):
         apply_wechat_success(transaction, config)
 
     def alipay_checkout(self, db, uid, data):
-        self.require_payment_author(db, uid)
+        author = self.is_payment_author(db, uid)
+        if not author and not ALIPAY_SELF_SERVICE:
+            raise PermissionError('支付宝会员服务暂未开放')
         if not MEMBERSHIP_PURCHASES_OPEN:
-            raise ValueError('会员购买暂未开放，题库还在搭建，请勿充值')
+            raise ValueError('会员购买暂未开放')
         plan_id = data.get('planId')
         stone_count = data.get('stoneCount', 0)
         if type(stone_count) is not int or stone_count < 0:
             raise ValueError('石头数量须为非负整数')
         if not isinstance(plan_id, str) or plan_id not in VIP_PLAN_SPECS:
             raise ValueError('请选择有效的 VIP 方案')
+        if stone_count and not author:
+            raise ValueError('当前仅支持支付宝全额支付')
+        expected = data.get('expectedPriceFen')
+        if (not author or 'expectedPriceFen' in data) and type(expected) is not int:
+            raise ValueError('请重新选择并确认会员价格')
         checkout_mode = data.get('checkoutMode', 'desktop')
         if checkout_mode not in ('desktop', 'mobile_web'):
             raise ValueError('支付终端无效')
@@ -2778,17 +2817,24 @@ class Handler(BaseHTTPRequestHandler):
 
         # The browser can retry this POST while it is redirecting to the
         # cashier.  First resume the original order rather than creating a
-        # second payable intent.  In particular, a never-opened ¥1 checkout
-        # remains the user's ¥1 checkout; a fresh signature is generated for
-        # the same immutable order number and amount.
+        # second payable intent. Re-sign only the immutable original amount,
+        # even if the catalogue has changed since the order was created.
         pending = pending_payment_order(db, uid)
+        # A retry from the pending-order card must never create a replacement.
+        resume_only = 'resumeOrderId' in data
+        if resume_only and (pending is None or data['resumeOrderId'] != pending['id']):
+            raise ValueError('原订单已结束或不存在，请刷新订单状态')
         if pending is not None:
+            if expected is not None and expected != payment_order_total_fen(pending):
+                raise ValueError('待支付金额已变化，请先核对原订单')
             if pending['stone_count'] != stone_count:
                 raise ValueError('已有待支付订单，请先完成或关闭后再更改抵扣数量')
             resumed = self.resume_alipay_checkout(
                 db, uid, plan_id, config, pending, checkout_mode)
             if resumed is not None:
                 return resumed
+            if resume_only:
+                raise ValueError('原订单已关闭，请重新选择方案')
 
         # Close the read/insert race without holding a SQLite write lock while
         # calling Alipay above.  A second request waits for this short local
@@ -2822,11 +2868,13 @@ class Handler(BaseHTTPRequestHandler):
                             VALUES(?,?,?,?,?,?,?,?,?,?)''',
                            (order_id, uid, 'alipay', cash_fen, 'created', now,
                             plan['duration_months'], plan['id'], stone_count, plan['amount_fen']))
-                db.commit()
-                return self.alipay_checkout_response(
-                    {'id': order_id, 'provider': 'alipay',
+                # A local signing failure must not strand a pending order or tokens.
+                response = self.alipay_checkout_response(
+                    {'id': order_id, 'provider': 'alipay', 'created_at': now,
                      'amount_fen': cash_fen,
                      'membership_plan': plan['id']}, config, checkout_mode)
+                db.commit()
+                return response
         except Exception:
             if owns_transaction and db.in_transaction:
                 db.rollback()
@@ -2836,6 +2884,8 @@ class Handler(BaseHTTPRequestHandler):
         # not hold a local database lock across a provider query.
         if owns_transaction and db.in_transaction:
             db.rollback()
+        if expected is not None and expected != payment_order_total_fen(pending):
+            raise ValueError('待支付金额已变化，请先核对原订单')
         if pending['stone_count'] != stone_count:
             raise ValueError('已有待支付订单，请先完成或关闭后再更改抵扣数量')
         resumed = self.resume_alipay_checkout(
@@ -2851,6 +2901,10 @@ class Handler(BaseHTTPRequestHandler):
         spec = VIP_PLAN_SPECS.get(plan_id)
         if spec is None:
             raise ValueError('支付订单套餐无效')
+        deadline = alipay_deadline(order)
+        if deadline <= datetime.now(BEIJING):
+            raise ValueError('支付链接已过期，请先查询支付结果，未付款可关闭原订单后重新选择')
+        expires = deadline.strftime('%Y-%m-%d %H:%M:%S')
         return {
             'orderId': order['id'],
             'provider': 'alipay',
@@ -2859,9 +2913,9 @@ class Handler(BaseHTTPRequestHandler):
             'amountFen': order['amount_fen'],
             'checkoutUrl': (
                 alipay_wap_pay_url(
-                    order['id'], order['amount_fen'], spec['name'], config)
+                    order['id'], order['amount_fen'], spec['name'], config, expires)
                 if checkout_mode == 'mobile_web' else alipay_page_pay_url(
-                    order['id'], order['amount_fen'], spec['name'], config)),
+                    order['id'], order['amount_fen'], spec['name'], config, expires)),
         }
 
     def resume_alipay_checkout(self, db, uid, requested_plan_id, config, order,
@@ -2894,15 +2948,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('已有未完成订单，请先完成或在支付宝关闭后再选择其他套餐')
         return self.alipay_checkout_response(order, config, checkout_mode)
 
-    def alipay_order(self, db, uid, order_id):
-        self.require_payment_author(db, uid)
-        if not re.fullmatch(r'DS[a-f0-9]{40}', order_id):
+    def owned_alipay_order(self, db, uid, order_id):
+        # Existing orders belong to the authenticated customer, even when
+        # new sales are paused. Never accept a user ID from the request body.
+        if not isinstance(order_id, str) or not re.fullmatch(r'DS[a-f0-9]{40}', order_id):
             raise ValueError('订单编号无效')
         order = db.execute('''SELECT * FROM payment_orders
                     WHERE id=? AND user_id=? AND provider='alipay' ''',
                            (order_id, uid)).fetchone()
         if order is None:
             raise ValueError('订单不存在')
+        return order
+
+    def alipay_order(self, db, uid, order_id):
+        order = self.owned_alipay_order(db, uid, order_id)
         # The asynchronous notification remains the primary path.  If it is
         # late or lost, a signed trade.query makes the buyer's return page a
         # safe recovery path.  Do not call an upstream payment API while the
@@ -2911,20 +2970,29 @@ class Handler(BaseHTTPRequestHandler):
             order = self.alipay_refresh_order(db, order)
         return payment_order_summary(order)
 
-    def alipay_refresh_order(self, db, order):
-        """Reconcile one pending Alipay order without trusting browser data."""
-        config = alipay_config()
-        order_id = order['id']
+    def alipay_query(self, order_id, config):
         result = call_alipay_api(
             'alipay.trade.query', {'out_trade_no': order_id}, config,
             allowed_sub_codes=('ACQ.TRADE_NOT_EXIST',))
-        # A buyer has not opened the checkout page yet, so there is no Alipay
-        # trade to find.  The local order stays pending until its normal
-        # expiry/close flow; this result must never grant membership.
-        if result.get('code') == '40004':
-            return order
-        if result.get('out_trade_no') != order_id:
+        # Only the specifically allowed, signed missing-trade result counts.
+        if (result.get('code') == '40004' and
+                result.get('sub_code') == 'ACQ.TRADE_NOT_EXIST' and
+                result.get('out_trade_no') in (None, order_id) and
+                not result.get('trade_status') and not result.get('trade_no')):
+            return None
+        if result.get('code') != '10000' or result.get('out_trade_no') != order_id:
             raise PaymentUnavailable('支付宝订单编号校验失败')
+        return result
+
+    def alipay_refresh_order(self, db, order):
+        """Checking status alone never cancels a missing trade."""
+        result = self.alipay_query(order['id'], alipay_config())
+        if result is None:
+            return self.owned_alipay_order(db, order['user_id'], order['id'])
+        return self.apply_alipay_query(db, order, result)
+
+    def apply_alipay_query(self, db, order, result):
+        order_id = order['id']
         status = result.get('trade_status')
         if status in ('TRADE_SUCCESS', 'TRADE_FINISHED'):
             total_amount = result.get('total_amount')
@@ -2950,10 +3018,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 return refreshed
         elif status == 'TRADE_CLOSED':
-            db.execute("UPDATE payment_orders SET status='closed' "
-                       "WHERE id=? AND status='created'", (order_id,))
-            stones.release(db, order_id, beijing_today().isoformat())
-            db.commit()
+            return self.finish_alipay_close(db, order)
         elif status != 'WAIT_BUYER_PAY':
             raise PaymentUnavailable('支付宝订单状态无法确认')
         refreshed = db.execute('''SELECT * FROM payment_orders
@@ -2962,22 +3027,63 @@ class Handler(BaseHTTPRequestHandler):
             raise PaymentUnavailable('支付宝订单不存在')
         return refreshed
 
-    def alipay_close(self, db, uid, payload):
-        self.require_payment_author(db, uid)
-        order_id = payload.get('orderId', '')
-        order = self.alipay_order(db, uid, order_id)
-        if order['provider'] != 'alipay' or order['status'] != 'created':
-            raise ValueError('当前订单不能关闭')
-        config = alipay_config()
-        result = call_alipay_api('alipay.trade.close',
-                                 {'out_trade_no': order_id}, config)
-        if result.get('out_trade_no') not in (None, order_id):
-            raise PaymentUnavailable('支付宝订单校验失败')
-        db.execute("UPDATE payment_orders SET status='closed' WHERE id=? AND status='created'",
-                   (order_id,))
-        stones.release(db, order_id, beijing_today().isoformat())
+    def finish_alipay_close(self, db, order):
+        # The status comparison serializes the transition with paid callbacks.
+        closed = db.execute('''UPDATE payment_orders SET status='closed'
+                WHERE id=? AND user_id=? AND provider='alipay' AND status='created'
+                  AND provider_trade_no IS NULL AND paid_at IS NULL
+                  AND membership_started_at IS NULL AND refunded_at IS NULL''',
+                            (order['id'], order['user_id']))
+        if closed.rowcount == 1:
+            stones.release(db, order['id'], beijing_today().isoformat())
         db.commit()
-        return {'orderId': order_id, 'status': 'closed'}
+        return self.owned_alipay_order(db, order['user_id'], order['id'])
+
+    def alipay_close(self, db, uid, payload):
+        order_id = payload.get('orderId', '')
+        order = self.owned_alipay_order(db, uid, order_id)
+
+        def outcome(current):
+            if current['status'] == 'created':
+                raise PaymentUnavailable('尚未确认关单，请查询支付结果，勿重复付款')
+            return {'orderId': order_id, 'status': current['status']}
+
+        if order['status'] != 'created':
+            return outcome(order)
+        config = alipay_config()
+        result = self.alipay_query(order_id, config)
+        if result is None:
+            # A browser form is signed before Alipay creates a trade. A single
+            # NOT_EXIST is not a closure, and a valid form can still be opened.
+            order = self.owned_alipay_order(db, uid, order_id)
+            if order['status'] != 'created':
+                return outcome(order)
+            safe_after = alipay_deadline(order) + timedelta(minutes=1)
+            remaining = math.ceil((safe_after - datetime.now(BEIJING)).total_seconds())
+            if remaining > 0:
+                return {'orderId': order_id, 'status': 'created',
+                        'reason': 'cashier_window', 'retryAfterSeconds': remaining}
+            result = self.alipay_query(order_id, config)
+            if result is None:
+                return outcome(self.finish_alipay_close(db, order))
+
+        order = self.apply_alipay_query(db, order, result)
+        if order['status'] != 'created':
+            return outcome(order)
+        # Only a verified WAIT_BUYER_PAY gets here. A lost reply is not
+        # evidence of closure. Reconcile a possible simultaneous payment.
+        try:
+            result = call_alipay_api('alipay.trade.close',
+                                     {'out_trade_no': order_id}, config)
+        except PaymentUnavailable:
+            result = {}
+        if (result.get('code') == '10000' and result.get('out_trade_no') == order_id
+                and result.get('trade_status') in (None, 'TRADE_CLOSED')):
+            return outcome(self.finish_alipay_close(db, order))
+        current = self.owned_alipay_order(db, uid, order_id)
+        if current['status'] == 'created':
+            current = self.alipay_refresh_order(db, current)
+        return outcome(current)
 
     def alipay_refund(self, db, uid, payload):
         self.require_payment_author(db, uid)
@@ -3115,7 +3221,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             order = db.execute('''SELECT * FROM payment_orders
                     WHERE id=? AND provider='alipay' ''', (order_id,)).fetchone()
-            if (order is None or not is_payment_author_user(db, order['user_id']) or
+            # Honor previously issued orders after a sale is paused. Only the
+            # verified, server-created Alipay order determines the recipient.
+            if (order is None or
                     alipay_amount_fen(payload['total_amount']) != order['amount_fen']):
                 raise ValueError('支付宝订单金额或编号无效')
             if status in ('TRADE_SUCCESS', 'TRADE_FINISHED'):
@@ -3127,9 +3235,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('支付宝订单不能授予会员')
                 apply_paid_membership(db, order, 'alipay', trade_no, now)
             elif status == 'TRADE_CLOSED' and order['status'] == 'created':
-                db.execute("UPDATE payment_orders SET status='closed' WHERE id=?",
-                           (order_id,))
-                stones.release(db, order_id, beijing_today().isoformat())
+                self.finish_alipay_close(db, order)
+                return
             # A verified transitional notification is acknowledged. Alipay
             # will send the terminal status later; retrying this one only
             # creates duplicate traffic and cannot grant access.
@@ -3338,12 +3445,17 @@ class Handler(BaseHTTPRequestHandler):
                     COALESCE(p.avatar, 'book') AS avatar,
                     COALESCE(p.university, '') AS university,
                     p.updated_at AS updatedAt,
+                    CASE WHEN r.completed_at IS NOT NULL THEN 'completed'
+                         WHEN r.expires_at>? THEN 'pending'
+                         WHEN r.user_id IS NOT NULL THEN 'expired'
+                    END AS passwordResetStatus,
                     EXISTS(SELECT 1 FROM vip_memberships vip
                         WHERE vip.user_id=u.id AND vip.status='active'
                         AND (vip.expires_at IS NULL OR vip.expires_at>?)) AS vipBadge
                 FROM users u LEFT JOIN profiles p ON p.user_id=u.id
+                LEFT JOIN password_resets r ON r.user_id=u.id
                 ORDER BY COALESCE(p.updated_at, '') DESC, u.email ASC
-                LIMIT 1000''', (now,))
+                LIMIT 1000''', (int(time.time()), now))
         users = [dict(row) for row in rows]
         for item in users:
             item['vipBadge'] = bool(item['vipBadge'])
@@ -3555,6 +3667,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             path = urlparse(self.path).path
+            if path == password_reset.PATH:
+                return password_reset.page(self)
+            if path.startswith('/v1/school-exams/'):
+                with connect() as db:
+                    return school_exams.serve(self, db)
+            if path.startswith(lecture_access.PREFIX):
+                with connect() as db:
+                    return lecture_access.serve(self, db)
+            if path.startswith('/v1/teeth/'):
+                with connect() as db:
+                    return teeth_access.serve(self, db)
             if path == '/health':
                 return self.respond(200, {'status': 'ok', 'version': '0.1.0'})
             if path == '/v1/questions':
@@ -3582,8 +3705,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/v1/profile':
                 with connect() as db:
                     uid = self.user(db)
-                    return self.respond(200, self.profile(db, uid), room_cookie=self.author_room_cookie(
-                        db, uid, self.headers.get('Authorization', '').removeprefix('Bearer ')))
+                    token = self.headers.get('Authorization', '').removeprefix('Bearer ')
+                    return self.respond(200, self.profile(db, uid),
+                                        room_cookie=self.author_room_cookie(db, uid, token),
+                                        teeth_cookie=teeth_access.cookie(self, token))
             if path == '/v1/users/search':
                 query = parse_qs(urlparse(self.path).query)
                 with connect() as db:
@@ -3706,16 +3831,18 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as e:
             self.respond(400, {'error': str(e)})
 
-    def snapshot(self, db, uid):
+    def snapshot(self, db, uid, current_questions=None):
+        if current_questions is None:
+            current_questions = questions()
         events = [json.loads(r['payload']) for r in db.execute('SELECT payload FROM events WHERE user_id=?', (uid,))]
-        states, attempts = reduce_events(events, questions())
+        states, attempts = reduce_events(events, current_questions)
         row = db.execute('SELECT * FROM settings WHERE user_id=?', (uid,)).fetchone()
         settings = None if row is None else dict(
             dailyNewLimit=row['daily_new_limit'],
             dailyReviewTarget=row['daily_review_target'],
             updatedAt=row['updated_at'])
         return dict(events=events, states=states, attempts=attempts,
-                    plan=plan(states, questions()), settings=settings)
+                    plan=plan(states, current_questions), settings=settings)
 
     def delete_account(self, db, data):
         if data.get('confirmation') != 'DELETE':
@@ -3761,6 +3888,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             path = urlparse(self.path).path
+            if path == reset_mail.PATH:
+                if (self.headers.get_content_type() != 'application/json'
+                        or self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')):
+                    return self.respond(400, {'error': 'invalid_request'})
+                data = self.body(2048)
+                with connect() as db:
+                    status, result = reset_mail.request(
+                        db, data.get('email'), self.assistant_requester_hash())
+                return self.respond(status, result)
+            if path == password_reset.PATH:
+                if (self.headers.get_content_type() != 'application/json'
+                        or self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site')):
+                    return self.respond(400, {'error': 'invalid_link'})
+                data = self.body(8192)
+                with connect() as db:
+                    error = password_reset.redeem(db, data, password_hash)
+                if error:
+                    return self.respond(400, {'error': error})
+                return self.respond(200, {'ok': True})
             # Alipay sends an x-www-form-urlencoded, unauthenticated request.
             # Its RSA2 signature—not a browser token—is the authentication.
             if path == '/v1/payments/alipay/notify':
@@ -3790,7 +3936,7 @@ class Handler(BaseHTTPRequestHandler):
                 else 2_000_000)
             with connect() as db:
                 if path == '/v1/account/delete':
-                    return self.respond(200, self.delete_account(db, data))
+                    return self.respond(200, self.delete_account(db, data), teeth_cookie=teeth_access.cookie(self))
                 if path in ('/v1/auth/register', '/v1/auth/login'):
                     email, password = data.get('email', ''), data.get('password', '')
                     if not isinstance(email, str) or not isinstance(password, str):
@@ -3821,11 +3967,17 @@ class Handler(BaseHTTPRequestHandler):
                         if not row or not hmac.compare_digest(row['password'], password_hash(password, row['salt'])):
                             raise PermissionError('邮箱或密码错误')
                         uid = row['id']
+                        # A reset may have finished while we verified the old password.
+                        db.execute('BEGIN IMMEDIATE')
+                        if not db.execute('SELECT 1 FROM users WHERE id=? AND salt=?',
+                                          (uid, row['salt'])).fetchone():
+                            raise PermissionError('邮箱或密码错误')
                     token = secrets.token_urlsafe(40)
                     db.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), uid, int(time.time()) + 30*86400))
                     db.commit()
                     return self.respond(200, dict(token=token, userId=uid, email=email),
-                                        room_cookie=self.author_room_cookie(db, uid, token))
+                                        room_cookie=self.author_room_cookie(db, uid, token),
+                                        teeth_cookie=teeth_access.cookie(self, token))
                 if path == '/v1/assistant/livliv/voice':
                     uid = self.room_user(db)
                     if not self.is_admin(db, uid):
@@ -3933,9 +4085,9 @@ class Handler(BaseHTTPRequestHandler):
                     token = self.headers.get('Authorization', '').removeprefix('Bearer ')
                     db.execute('DELETE FROM sessions WHERE token=?', (hashlib.sha256(token.encode()).hexdigest(),))
                     db.commit()
-                    return self.respond(200, {'ok': True}, room_cookie=livliv.room_cookie(AI_API_KEY.encode()))
+                    return self.respond(200, {'ok': True}, room_cookie=livliv.room_cookie(AI_API_KEY.encode()),
+                                        teeth_cookie=teeth_access.cookie(self))
                 if path == '/v1/sync':
-                    db.execute('BEGIN IMMEDIATE')
                     if data.get('mode', '考研') not in ('考研', '本科期末', '执医'):
                         raise ValueError('学习方向无效')
                     incoming = data.get('events')
@@ -3944,8 +4096,19 @@ class Handler(BaseHTTPRequestHandler):
                     incoming_settings = data.get('settings')
                     if incoming_settings is not None:
                         incoming_settings = validate_settings(incoming_settings)
-                    bank = {q['id']: q for q in questions()}
+                    current_questions = questions()
+                    bank = {q['id']: q for q in current_questions}
+                    deferred = []
+                    db.execute('BEGIN IMMEDIATE')
                     for event in incoming:
+                        if (data.get('deferMissingQuestions') is True
+                                and isinstance(event, dict)
+                                and isinstance(event.get('questionId'), str)
+                                and event['questionId'] not in bank
+                                and isinstance(event.get('id'), str)
+                                and re.fullmatch(r'[A-Za-z0-9_-]{16,100}', event['id'])):
+                            deferred.append(event['id'])
+                            continue
                         validate_event(event, bank)
                         if (LEARNING_RECORDS_RESET_AT and
                                 event['at'] < LEARNING_RECORDS_RESET_AT):
@@ -3963,7 +4126,7 @@ class Handler(BaseHTTPRequestHandler):
                         if inserted:
                             stones.record_practice_leaderboard_event(
                                 db, uid, event, LEARNING_RECORDS_RESET_AT or None)
-                    rewards = stones.learning(db, uid, list(bank.values()),
+                    rewards = stones.learning(db, uid, current_questions,
                         beijing_today().isoformat(), data.get('mode', '考研'))
                     if incoming_settings is not None:
                         existing = db.execute(
@@ -3980,14 +4143,17 @@ class Handler(BaseHTTPRequestHandler):
                                incoming_settings['dailyReviewTarget'],
                                incoming_settings['updatedAt']))
                     db.commit()
-                    return self.respond(200, {**self.snapshot(db, uid), 'stoneRewards': rewards})
+                    return self.respond(200, {**self.snapshot(db, uid, current_questions), 'stoneRewards': rewards,
+                                              'deferredEventIds': deferred},
+                                        teeth_cookie=teeth_access.from_bearer(self))
                 if path == '/v1/question-bank-submissions':
                     return self.respond(200, self.submit_question_bank(db, uid, data))
                 if path == '/v1/ai/question-bank/prepare':
                     return self.respond(
                         200, self.prepare_question_bank_with_ai(db, uid, data))
                 if path == '/v1/profile':
-                    return self.respond(200, self.update_profile(db, uid, data))
+                    return self.respond(200, self.update_profile(db, uid, data),
+                                        teeth_cookie=teeth_access.from_bearer(self))
                 question_id = self.comments_question_id(path)
                 if question_id is not None:
                     return self.respond(200,
@@ -4021,5 +4187,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     initialize()
     threading.Thread(target=deletion_cleanup_worker, daemon=True).start()
+    threading.Thread(target=reset_mail.worker, args=(connect,), daemon=True).start()
     print(f'DentStudy API http://{args.host}:{args.port}', flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

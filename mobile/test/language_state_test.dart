@@ -24,6 +24,10 @@ void main() {
     expect(tr('本机 21327 题 · 执医可练 17117 题；断网可答题'),
         '21327 questions on this device · 17117 available for Medical practitioner exam · available offline');
     expect(tr('还没有错题'), 'No incorrect yet');
+    expect(tr('首月 ¥9.90，之后每月 ¥15.90，手动续费，不自动扣款'),
+        'First month ¥9.90; ¥15.90 per month thereafter. Manual renewal; no automatic charge.');
+    expect(tr('每月 ¥15.90，手动续费，不自动扣款'),
+        '¥15.90 per month. Manual renewal; no automatic charge.');
     expect(tr('首月 ¥1；之后每月 ¥6.9，手动续费，不自动扣款'),
         'First month ¥1; ¥6.9 per month thereafter. Manual renewal; no automatic charge.');
     expect(tr('每月 ¥6.9，手动续费，不自动扣款'),

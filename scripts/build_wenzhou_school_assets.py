@@ -214,6 +214,8 @@ def assert_private(payload, tokens):
 
 
 def build(raw, source_pdf, target, report_path):
+    if target.resolve() == (ROOT / 'mobile/assets/school_library.json').resolve():
+        raise ValueError('Legacy OCR source retired. Use import_school_exams.py for the current 352 papers.')
     pages = {n: json.loads((raw / f'ocr-{n:03}.json').read_text()) for n in range(1, 267)}
     if any(pages[n]['page'] != n for n in pages):
         raise ValueError('Unexpected OCR page map')

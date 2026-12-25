@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../../app/shared.dart';
+import '../../models.dart';
+import '../library/catalog.dart';
 import 'practice_request.dart';
 
 Future<PracticeRequest?> choosePractice(BuildContext context) =>
@@ -16,17 +18,27 @@ class CustomPractice extends StatefulWidget {
 }
 
 class _CustomPracticeState extends State<CustomPractice> {
-  String subject = '全部', chapter = '全部', mode = 'deep';
+  static const allSubjects = '全部学科', allChapters = '全部章节';
+  String? subject;
+  String chapter = allChapters, mode = 'deep';
   int count = 10;
   bool random = false;
   @override
   Widget build(BuildContext context) {
     final catalog = store.catalog;
-    final qs = catalog.learnable
-        .where((q) =>
-            (subject == '全部' || q.subject == subject) &&
-            (chapter == '全部' || q.chapter == chapter))
-        .toList();
+    final current = subject;
+    final singleSubject = current != null && current != allSubjects;
+    final List<Question> scope = switch (current) {
+      null => const [],
+      allSubjects => catalog.learnable,
+      _ => catalog.material(current),
+    };
+    final chapters = singleSubject
+        ? QuestionCatalog.sortedChapters(scope.map((q) => q.chapter).toSet())
+        : const <String>[];
+    final qs = chapter == allChapters
+        ? scope
+        : scope.where((q) => q.chapter == chapter);
     final state = store.learning;
     var newSlots = store.remainingNew;
     final eligible =
@@ -48,25 +60,23 @@ class _CustomPracticeState extends State<CustomPractice> {
                   heading('自定义练习', sub: catalog.countLabel),
                   _select(
                       '学科',
-                      subject,
-                      ['全部', ...catalog.subjects.where(catalog.available)],
+                      current,
+                      [
+                        ...catalog.subjects.where(catalog.available),
+                        allSubjects
+                      ],
                       (v) => setState(() {
                             subject = v;
-                            chapter = '全部';
-                          })),
+                            chapter = allChapters;
+                          }),
+                      hint: '请选择学科'),
                   const SizedBox(height: 12),
                   _select(
                       '章节',
-                      chapter,
-                      [
-                        '全部',
-                        ...catalog.learnable
-                            .where(
-                                (q) => subject == '全部' || q.subject == subject)
-                            .map((q) => q.chapter)
-                            .toSet()
-                      ],
-                      (v) => setState(() => chapter = v)),
+                      singleSubject ? chapter : null,
+                      singleSubject ? [allChapters, ...chapters] : const [],
+                      (v) => setState(() => chapter = v),
+                      hint: current == null ? '请先选择学科' : allChapters),
                   const SizedBox(height: 16),
                   Wrap(spacing: 8, children: [
                     for (final n in [10, 20, 50, 100])
@@ -92,8 +102,9 @@ class _CustomPracticeState extends State<CustomPractice> {
                             : Icons.radio_button_off),
                         title: Text(entry.value),
                         onTap: () => setState(() => mode = entry.key)),
-                  Text('本次可练 $actual 题 · 预计 ${(actual * 1.5).ceil()} 分钟',
-                      style: const TextStyle(color: Colors.blueGrey)),
+                  if (current != null)
+                    Text('本次可练 $actual 题 · 预计 ${(actual * 1.5).ceil()} 分钟',
+                        style: const TextStyle(color: Colors.blueGrey)),
                   Text('复习与学习新题可自主安排；新题仍计入今日目标。',
                       style: TextStyle(fontSize: 12)),
                   const SizedBox(height: 12),
@@ -127,22 +138,29 @@ class _CustomPracticeState extends State<CustomPractice> {
                                           label:
                                               '$subject · $chapter${random ? ' · 随机' : ''}'));
                                 },
-                          child: Text('开始 $actual 题'))),
+                          child: Text(
+                              current == null ? tr('开始练习') : '开始 $actual 题'))),
                 ])));
   }
 
-  Widget _select(String label, String value, List<String> values,
-          ValueChanged<String> change) =>
+  Widget _select(String label, String? value, List<String> values,
+          ValueChanged<String> change, {required String hint}) =>
       DropdownButtonFormField<String>(
-          key: ValueKey('$label:$value'),
+          key: ValueKey('$label:$subject'),
           initialValue: value,
           isExpanded: true,
-          decoration: InputDecoration(labelText: label),
+          hint: Text(tr(hint)),
+          decoration: InputDecoration(
+              labelText: tr(label),
+              floatingLabelBehavior: FloatingLabelBehavior.always),
           items: values
               .map((s) => DropdownMenuItem(
-                  value: s, child: Text(tr(s), overflow: TextOverflow.ellipsis)))
+                  value: s,
+                  child: Text(tr(s), overflow: TextOverflow.ellipsis)))
               .toList(),
-          onChanged: (v) {
-            if (v != null) change(v);
-          });
+          onChanged: values.isEmpty
+              ? null
+              : (v) {
+                  if (v != null && v != value) change(v);
+                });
 }

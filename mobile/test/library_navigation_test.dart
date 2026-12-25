@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dentstudy/app/shared.dart' as app;
 import 'package:dentstudy/models.dart';
 import 'package:dentstudy/features/library/question_preview.dart';
+import 'package:dentstudy/features/library/library_page.dart';
 import 'package:dentstudy/features/library/question_search.dart';
 import 'package:dentstudy/features/library/question_search_page.dart';
 import 'package:dentstudy/features/library/reading_sequence.dart';
@@ -54,6 +55,31 @@ void main() {
     expect(sequence.chapterPosition(1), 2);
     expect(sequence.chapterCount(1), 2);
     expect(sequence.startIndex(chapter: '第二章'), 2);
+  });
+
+  testWidgets('a removed chapter stays navigable after a bank refresh',
+      (tester) async {
+    app.store.questions =
+        List.generate(50, (i) => question('old-$i', '旧章节', '题 $i'));
+    Widget library() =>
+        MaterialApp(home: Scaffold(body: LibraryPage(onStart: (_) async {})));
+    await tester.pumpWidget(library());
+    await tester.tap(find.byKey(const ValueKey('library-track-考研')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('口腔修复学'));
+    await tester.tap(find.text('口腔修复学'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('旧章节').first);
+    await tester.tap(find.text('旧章节').first);
+    await tester.pumpAndSettle();
+    app.store.questions = [];
+    await tester.pumpWidget(library());
+    await tester.pumpAndSettle();
+    expect(find.text('当前目录暂无题目，请返回选择其他章节。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('章节目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('全部学科'), findsOneWidget);
   });
 
   test('search includes options/analysis, AND terms, scope and occlusion alias',

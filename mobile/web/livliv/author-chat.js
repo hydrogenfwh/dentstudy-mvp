@@ -1,4 +1,4 @@
-window.createLivLivChat = function ({role, addMessage, stopGreeting, presentReply}) {
+window.createLivLivChat = function ({role, addMessage, stopGreeting, presentReply, fromApp}) {
   const form = document.querySelector('#author-form');
   const input = document.querySelector('#author-input');
   const send = document.querySelector('#author-send');
@@ -7,6 +7,7 @@ window.createLivLivChat = function ({role, addMessage, stopGreeting, presentRepl
   const button = document.querySelector('#reply-play');
   const audio = document.querySelector('#reply-audio');
   const endpoint = '/api/v1/assistant/';
+  const lifecycle = new AbortController();
   let allowed = false, history = [], latest = null;
   let accessVersion = 0, chat = null, reading = null, audioUrl = null;
   let cached = new Map();
@@ -52,9 +53,10 @@ window.createLivLivChat = function ({role, addMessage, stopGreeting, presentRepl
     status.textContent = '';
   }
   async function updateAccess() {
+    if (lifecycle.signal.aborted) return;
     const version = ++accessVersion;
     try {
-      const data = await call('livliv/access');
+      const data = await call('livliv/access', null, lifecycle.signal);
       if (version !== accessVersion) return;
       if (allowed && !data.allowed) {
         reset();
@@ -82,7 +84,16 @@ window.createLivLivChat = function ({role, addMessage, stopGreeting, presentRepl
         return blob;
       }
       if (result.status !== 'pending') throw new Error('这段语音暂未生成，请点朗读重试。');
-      await new Promise(done => setTimeout(done, 1500));
+      if (signal.aborted) break;
+      await new Promise(done => {
+        const timer = setTimeout(finish, 1500);
+        function finish() {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', finish);
+          done();
+        }
+        signal.addEventListener('abort', finish, {once: true});
+      });
     }
     throw new Error('语音生成超时，请点朗读重试。');
   }
@@ -162,16 +173,26 @@ window.createLivLivChat = function ({role, addMessage, stopGreeting, presentRepl
     }
   });
   button.addEventListener('click', () => { if (reading) stopReading(); else if (latest) read(latest); });
-  window.addEventListener('focus', updateAccess);
-  window.addEventListener('storage', e => {
+  const options = {signal: lifecycle.signal};
+  window.addEventListener('focus', updateAccess, options);
+  // App-owned windows are disposed by conversation.js on account changes.
+  // Only independent windows should refresh their own access on such events.
+  if (!fromApp) window.addEventListener('storage', e => {
     if (!e.key || e.key === 'flutter.userId' || e.key === 'flutter.email') {
       reset(); document.querySelector('#messages').replaceChildren(); presentReply(''); updateAccess();
     }
-  });
-  window.addEventListener('pagehide', () => { reset(); });
+  }, options);
+  window.addEventListener('pagehide', () => { reset(); }, options);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopReading(); else updateAccess();
-  });
+  }, options);
   updateAccess();
-  return {reset, stopReading};
+  function dispose() {
+    allowed = false;
+    accessVersion++;
+    lifecycle.abort();
+    reset();
+    releaseAudio();
+  }
+  return {reset, stopReading, dispose};
 };

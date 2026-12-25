@@ -6,8 +6,10 @@ import unittest
 import urllib.request
 import urllib.error
 import subprocess
-from datetime import date, datetime, timezone
-from urllib.parse import urlencode
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest import mock
 from pathlib import Path
 from http.server import ThreadingHTTPServer
@@ -97,6 +99,18 @@ class ApiTests(unittest.TestCase):
             ALIPAY_NOTIFY_URL='https://dentstudy.test/api/v1/payments/alipay/notify',
             ALIPAY_RETURN_URL='https://dentstudy.test/payment-complete',
             ALIPAY_GATEWAY='https://openapi.alipay.test/gateway.do')
+
+    @contextmanager
+    def public_alipay(self):
+        # Exercise HTTP against our temporary DB only. Never sign a real
+        # checkout or send a trade request to any payment gateway.
+        with self.alipay_settings(), \
+                mock.patch.multiple(server, ALIPAY_SELF_SERVICE=True,
+                                    PAYMENTS_LIVE=False, STONE_REDEMPTIONS_OPEN=False), \
+                mock.patch.object(server, 'alipay_sign', return_value='test-signature'), \
+                mock.patch.object(server, 'call_alipay_api', return_value={
+                    'code': '40004', 'sub_code': 'ACQ.TRADE_NOT_EXIST'}) as api:
+            yield api
 
     def wechat_settings(self):
         return mock.patch.multiple(
@@ -202,6 +216,32 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request('/v1/sync',{'events':[e]},token)[0],200)
         e['value']='Changed'
         self.assertEqual(self.request('/v1/sync',{'events':[e]},token)[0],400)
+
+    def test_withdrawn_question_does_not_block_offline_sync(self):
+        token = self.register('bank-revision')
+        current, withdrawn = server.questions()[:2]
+        old = dict(id='old-review-1234567890', at='2026-01-01T04:00:00Z',
+                   questionId=withdrawn['id'], kind='review',
+                   value={'grade': 'guessed', 'answer': withdrawn['answer'] or '已作答'})
+        self.assertEqual(self.request('/v1/sync', {'events': [old]}, token)[0], 200)
+        saved_note = dict(id='saved-note-1234567890', at=old['at'],
+                          questionId=current['id'], kind='note', value='我的笔记')
+        offline = {**old, 'id': 'offline-review-1234567890'}
+        with mock.patch.object(server, 'questions', return_value=[current]):
+            status, state = self.request('/v1/state', token=token)
+            self.assertEqual(status, 200)
+            self.assertEqual([e['id'] for e in state['events']], [old['id']])
+            self.assertEqual(state['attempts'], [])
+            self.assertEqual(self.request('/v1/sync', {'events': [offline]}, token)[0], 400)
+            status, result = self.request('/v1/sync', {
+                'events': [saved_note, offline], 'deferMissingQuestions': True,
+            }, token)
+            self.assertEqual(status, 200)
+            self.assertEqual(result['deferredEventIds'], [offline['id']])
+            self.assertCountEqual([e['id'] for e in result['events']], [old['id'], saved_note['id']])
+        status, result = self.request('/v1/sync', {'events': [offline]}, token)
+        self.assertEqual(status, 200)
+        self.assertCountEqual([a['id'] for a in result['attempts']], [old['id'], offline['id']])
 
     def test_atomic_invalid_batch_and_future_time(self):
         token=self.register('atomic')
@@ -419,8 +459,8 @@ class ApiTests(unittest.TestCase):
         status, preview = self.request('/v1/admin/payment-preview', token=author)
         self.assertEqual(status, 200)
         self.assertEqual([(p['id'], p['priceFen']) for p in preview['plans']], [
-            ('month', 100), ('quarter', 1590), ('half_year', 2890),
-            ('year', 4590), ('lifetime', 8990)])
+            ('month', 990), ('quarter', 3590), ('half_year', 5990),
+            ('year', 8990), ('lifetime', 23900)])
         self.assertFalse(preview['live'])
         now = '2026-01-01T00:00:00Z'
         with server.connect() as db:
@@ -459,9 +499,12 @@ class ApiTests(unittest.TestCase):
         status, result = self.request('/v1/vip/plans', token=author)
         self.assertEqual(status, 200)
         self.assertEqual([(item['id'], item['priceFen']) for item in result['plans']], [
-            ('month', 100), ('quarter', 1590), ('half_year', 2890),
-            ('year', 4590), ('lifetime', 8990)])
-        self.assertIn('手动续费', result['plans'][0]['description'])
+            ('month', 990), ('quarter', 3590), ('half_year', 5990),
+            ('year', 8990), ('lifetime', 23900)])
+        self.assertEqual([item['displayPrice'] for item in result['plans']],
+                         ['9.90', '35.90', '59.90', '89.90', '239.00'])
+        self.assertEqual(result['plans'][0]['description'],
+                         '首月 ¥9.90，之后每月 ¥15.90，手动续费，不自动扣款')
         self.assertFalse(result['plans'][0]['lifetime'])
         self.assertTrue(result['plans'][-1]['lifetime'])
 
@@ -782,7 +825,8 @@ class ApiTests(unittest.TestCase):
         with server.connect() as db:
             self.assertEqual(db.execute('SELECT body FROM question_comments WHERE id=?',(first['id'],)).fetchone()[0],'')
 
-    def test_payment_routes_are_server_side_author_only(self):
+    @mock.patch.object(server, 'ALIPAY_SELF_SERVICE', False)
+    def test_payment_routes_are_restricted_when_self_service_is_disabled(self):
         author = self.author()
         learner = self.register('payment-hidden')
         self.assertTrue(self.request('/v1/profile', token=author)[1]['isPaymentAuthor'])
@@ -801,20 +845,24 @@ class ApiTests(unittest.TestCase):
             '/v1/admin/payment-preview',
             '/v1/payments/alipay/offer',
             '/v1/payments/wechat/offer',
-            '/v1/payments/alipay/orders/DS' + 'a' * 40,
             '/v1/payments/wechat/orders/DS' + 'a' * 40,
         )
         for endpoint in protected_gets:
             self.assertEqual(self.request(endpoint, token=learner)[0], 401, endpoint)
         protected_posts = (
             ('/v1/payments/alipay/checkout', {'planId': 'month'}),
-            ('/v1/payments/alipay/close', {'orderId': 'DS' + 'a' * 40}),
             ('/v1/payments/alipay/refund', {'orderId': 'DS' + 'a' * 40}),
             ('/v1/payments/wechat/checkout', {'planId': 'month'}),
             ('/v1/payments/wechat/close', {'orderId': 'DS' + 'a' * 40}),
         )
         for endpoint, payload in protected_posts:
             self.assertEqual(self.request(endpoint, payload, learner)[0], 401, endpoint)
+        # Buyers retain access to their own existing orders only.
+        nonexistent = 'DS' + 'a' * 40
+        self.assertEqual(self.request('/v1/payments/alipay/orders/' + nonexistent,
+                                      token=learner)[0], 400)
+        self.assertEqual(self.request('/v1/payments/alipay/close',
+                                      {'orderId': nonexistent}, learner)[0], 400)
         # The author can inspect the disabled route, but checkout remains
         # closed until the catalogue is explicitly ready for purchase.
         self.assertEqual(self.request('/v1/payments/alipay/offer', token=author)[0], 200)
@@ -1025,6 +1073,424 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request(f'/v1/friends/{alice_id}/unblock', {}, bob)[0], 200)
         self.assertEqual(self.request('/v1/friends/requests', {'userId': bob_id}, alice)[0], 200)
 
+    def test_public_alipay_requires_login_and_all_three_switches(self):
+        buyer = self.register('self-service-gates')
+        author = self.author()
+        data = {'planId': 'month', 'expectedPriceFen': 990, 'stoneCount': 0}
+        checkout = '/v1/payments/alipay/checkout'
+        offer = '/v1/payments/alipay/offer'
+        with self.public_alipay() as api:
+            self.assertEqual(self.request(offer)[0], 401)
+            self.assertEqual(self.request(checkout, data)[0], 401)
+            for key, expected_status in (('ALIPAY_SELF_SERVICE', 401),
+                                         ('MEMBERSHIP_PURCHASES_OPEN', 400),
+                                         ('ALIPAY_PAYMENTS_LIVE', 503),
+                                         ('ALIPAY_PRIVATE_KEY_PATH', 503)):
+                with self.subTest(disabled=key), mock.patch.object(
+                        server, key, '' if key.endswith('_PATH') else False):
+                    self.assertFalse(self.request('/v1/stones', token=buyer)[1]['cashPaymentOpen'])
+                    status, result = self.request(offer, token=buyer)
+                    if key == 'ALIPAY_SELF_SERVICE':
+                        self.assertEqual(status, 401)
+                        self.assertTrue(self.request(offer, token=author)[1]['available'])
+                    else:
+                        self.assertEqual(status, 200)
+                        self.assertFalse(result['available'])
+                    self.assertEqual(self.request(checkout, data, buyer)[0], expected_status)
+            self.assertTrue(self.request(offer, token=buyer)[1]['available'])
+            for path in ('/v1/admin/payment-preview', '/v1/vip/plans',
+                         '/v1/payments/wechat/offer'):
+                self.assertEqual(self.request(path, token=buyer)[0], 401)
+            self.assertEqual(self.request('/v1/payments/wechat/checkout', data, buyer)[0], 401)
+            wallet = self.request('/v1/stones', token=buyer)[1]
+            self.assertTrue(wallet['cashPaymentOpen'])
+            self.assertFalse(wallet['mixedPaymentOpen'])
+            self.assertFalse(wallet['redemptionOpen'])
+            self.assertIsNone(wallet['pendingOrder'])
+            self.assertTrue(self.request('/v1/stones', token=author)[1]['mixedPaymentOpen'])
+            api.assert_not_called()
+
+    def test_public_alipay_checks_price_and_retries_only_the_buyers_order(self):
+        buyer = self.register('self-service-retry')
+        other = self.register('self-service-other')
+        data = {'planId': 'month', 'expectedPriceFen': 990, 'stoneCount': 0}
+        checkout = '/v1/payments/alipay/checkout'
+        with self.public_alipay() as api:
+            # Enough stones to actually deduct one if the author gate regresses.
+            self.assertEqual(self.request('/v1/checkins', {}, buyer)[0], 200)
+            for invalid in ({'planId': 'month'}, dict(data, expectedPriceFen=1),
+                            dict(data, expectedPriceFen=990.0), dict(data, stoneCount=1)):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(self.request(checkout, invalid, buyer)[0], 400)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+            status, first = self.request(checkout, data, buyer)
+            self.assertEqual(status, 200)
+            self.assertEqual(first['amountFen'], 990)
+            self.assertIn('method=alipay.trade.page.pay', first['checkoutUrl'])
+            oid = first['orderId']
+            resume = dict(data, resumeOrderId=oid, checkoutMode='mobile_web')
+            order_path = '/v1/payments/alipay/orders/' + oid
+            close = '/v1/payments/alipay/close'
+            self.assertEqual(self.request(order_path)[0], 401)
+            self.assertEqual(self.request(close, {'orderId': oid})[0], 401)
+            for path, body in ((order_path, None), (close, {'orderId': oid}),
+                               (checkout, resume)):
+                status, result = self.request(path, body, other)
+                self.assertEqual(status, 400)
+                self.assertNotIn(oid, json.dumps(result))
+                self.assertNotIn('checkoutUrl', result)
+            self.assertIsNone(self.request('/v1/stones', token=other)[1]['pendingOrder'])
+            api.assert_not_called()
+            self.assertEqual(self.request(checkout, data, buyer)[1]['orderId'], oid)
+            # Older orders have a cash amount but no separately stored total.
+            with server.connect() as db:
+                db.execute('UPDATE payment_orders SET total_fen=NULL WHERE id=?', (oid,))
+                db.commit()
+            status, retry = self.request(checkout, resume, buyer)
+            self.assertEqual(status, 200)
+            self.assertEqual((retry['orderId'], retry['amountFen']), (oid, 990))
+            self.assertIn('method=alipay.trade.wap.pay', retry['checkoutUrl'])
+            for invalid in (dict(resume, expectedPriceFen=1590),
+                            dict(resume, planId='year', expectedPriceFen=8990),
+                            dict(resume, resumeOrderId='DS' + 'a' * 40)):
+                self.assertEqual(self.request(checkout, invalid, buyer)[0], 400)
+            with mock.patch.multiple(server, ALIPAY_SELF_SERVICE=False,
+                                     MEMBERSHIP_PURCHASES_OPEN=False):
+                self.assertEqual(self.request(order_path, token=other)[0], 400)
+                self.assertEqual(self.request(close, {'orderId': oid}, other)[0], 400)
+                self.assertEqual(self.request(order_path, token=buyer)[1]['status'], 'created')
+                self.assertEqual(self.request(checkout, resume, buyer)[0], 401)
+                api.reset_mock()
+                api.side_effect = [
+                    {'code': '10000', 'out_trade_no': oid, 'trade_status': 'WAIT_BUYER_PAY'},
+                    {'code': '10000', 'out_trade_no': oid, 'trade_no': 'test-trade-close'},
+                ]
+                self.assertEqual(self.request(close, {'orderId': oid}, buyer)[1]['status'], 'closed')
+                self.assertEqual([call.args[0] for call in api.call_args_list],
+                                 ['alipay.trade.query', 'alipay.trade.close'])
+            # A stale "continue paying" button cannot become a fresh purchase.
+            self.assertEqual(self.request(checkout, resume, buyer)[0], 400)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+            self.assertFalse(self.request('/v1/profile', token=buyer)[1]['isVip'])
+
+    def test_public_alipay_rejects_previous_quotes_on_new_orders(self):
+        buyer = self.register('stale-alipay-prices')
+        checkout = '/v1/payments/alipay/checkout'
+        with self.public_alipay() as api:
+            for plan, price in [('month', 100), ('quarter', 1590), ('half_year', 2890),
+                                ('year', 4590), ('lifetime', 8990)]:
+                with self.subTest(plan=plan):
+                    status, result = self.request(
+                        checkout, {'planId': plan, 'expectedPriceFen': price}, buyer)
+                    self.assertEqual(status, 400)
+                    self.assertNotIn('checkoutUrl', result)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+            api.assert_not_called()
+
+    def test_public_alipay_honors_pending_old_prices_and_historical_intro(self):
+        checkout = '/v1/payments/alipay/checkout'
+        # The previous lifetime price is now the annual price. A payment
+        # must grant the original term, identified by the stored order.
+        for plan, old_amount, months, current_price in (
+                ('month', 100, 1, 990), ('lifetime', 8990, None, 23900)):
+            with self.subTest(plan=plan), self.public_alipay() as api:
+                buyer = self.register('previous-alipay-' + plan)
+                oid = 'DS' + server.secrets.token_hex(20)
+                with server.connect() as db:
+                    uid = db.execute('SELECT user_id FROM sessions WHERE token=?',
+                                     (server.hashlib.sha256(buyer.encode()).hexdigest(),)).fetchone()[0]
+                    db.execute("""INSERT INTO payment_orders(
+                            id,user_id,provider,amount_fen,status,created_at,
+                            membership_duration_months,membership_plan,total_fen)
+                            VALUES(?,?,?,?,?,?,?,?,?)""",
+                               (oid, uid, 'alipay', old_amount, 'created', server.utc_now(),
+                                months, plan, old_amount))
+                wallet = self.request('/v1/stones', token=buyer)[1]
+                self.assertEqual(wallet['pendingOrder']['cashFen'], old_amount)
+                data = {'planId': plan, 'resumeOrderId': oid, 'expectedPriceFen': old_amount}
+                self.assertEqual(self.request(checkout, dict(data, expectedPriceFen=current_price),
+                                              buyer)[0], 400)
+                status, resumed = self.request(checkout, data, buyer)
+                self.assertEqual(status, 200)
+                self.assertEqual((resumed['orderId'], resumed['amountFen']), (oid, old_amount))
+                fields = json.loads(parse_qs(urlsplit(resumed['checkoutUrl']).query)['biz_content'][0])
+                original_price = '1.00' if plan == 'month' else '89.90'
+                self.assertEqual(fields['total_amount'], original_price)
+                api.return_value = {'code': '10000', 'out_trade_no': oid,
+                                    'trade_status': 'TRADE_SUCCESS', 'total_amount': original_price,
+                                    'trade_no': 'previous-price-' + plan}
+                order = self.request('/v1/payments/alipay/orders/' + oid, token=buyer)[1]
+                self.assertEqual(order['status'], 'paid')
+                profile = self.request('/v1/profile', token=buyer)[1]
+                self.assertTrue(profile['isVip'])
+                self.assertEqual(profile['vipLifetime'], plan == 'lifetime')
+                if plan == 'month':
+                    offer = self.request('/v1/payments/alipay/offer', token=buyer)[1]
+                    self.assertFalse(offer['plans'][0]['introOffer'])
+                    self.assertEqual(offer['plans'][0]['priceFen'], 1590)
+                    for stale in (100, 690, 990):
+                        self.assertEqual(self.request(checkout, {'planId': 'month',
+                                          'expectedPriceFen': stale}, buyer)[0], 400)
+                    status, renewal = self.request(checkout, {'planId': 'month',
+                                                    'expectedPriceFen': 1590}, buyer)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(renewal['amountFen'], 1590)
+
+    def test_alipay_fixed_cashier_deadline_and_signing_failure(self):
+        buyer = self.register('alipay-absolute-deadline')
+        checkout = '/v1/payments/alipay/checkout'
+        data = {'planId': 'month', 'expectedPriceFen': 990}
+        with self.public_alipay():
+            with mock.patch.object(server, 'alipay_sign', side_effect=server.PaymentUnavailable('test')):
+                self.assertEqual(self.request(checkout, data, buyer)[0], 503)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+            first = self.request(checkout, data, buyer)[1]
+            oid = first['orderId']
+            with server.connect() as db:
+                created = db.execute('SELECT created_at FROM payment_orders WHERE id=?', (oid,)).fetchone()[0]
+            start = datetime.fromisoformat(created.replace('Z', '+00:00')).astimezone(server.BEIJING)
+            resume = dict(data, checkoutMode='mobile_web', resumeOrderId=oid)
+            second = self.request(checkout, resume, buyer)[1]
+            for order in (first, second):
+                params = parse_qs(urlsplit(order['checkoutUrl']).query)
+                fields = json.loads(params['biz_content'][0])
+                self.assertEqual(fields['total_amount'], '9.90')
+                self.assertEqual(fields['time_expire'], (start + timedelta(minutes=30)).strftime('%Y-%m-%d %H:%M:%S'))
+                self.assertNotIn('timeout_express', fields)
+            with server.connect() as db:
+                expired = (start - timedelta(hours=1)).isoformat()
+                db.execute('UPDATE payment_orders SET created_at=? WHERE id=?', (expired, oid))
+            self.assertEqual(self.request(checkout, resume, buyer)[0], 400)
+            self.assertEqual(self.request('/v1/stones', token=buyer)[1]['pendingOrder']['id'], oid)
+
+    def test_alipay_close_preserves_payment_arriving_during_close(self):
+        buyer = self.register('alipay-paid-during-close')
+        with self.public_alipay() as api:
+            oid = self.request('/v1/payments/alipay/checkout',
+                               {'planId': 'month', 'expectedPriceFen': 990}, buyer)[1]['orderId']
+
+            def provider(method, payload, config, **kwargs):
+                if method == 'alipay.trade.query':
+                    return {'code': '10000', 'out_trade_no': oid, 'trade_status': 'WAIT_BUYER_PAY'}
+                self.assertEqual(method, 'alipay.trade.close')
+                with server.connect() as db:
+                    row = db.execute('SELECT * FROM payment_orders WHERE id=?', (oid,)).fetchone()
+                    server.apply_paid_membership(db, row, 'alipay', 'test-paid-before-close',
+                                                 datetime.now(timezone.utc))
+                return {'code': '10000', 'out_trade_no': oid}
+            api.side_effect = provider
+            for _ in range(2):
+                status, outcome = self.request('/v1/payments/alipay/close', {'orderId': oid}, buyer)
+                self.assertEqual((status, outcome['status']), (200, 'paid'))
+            self.assertTrue(self.request('/v1/profile', token=buyer)[1]['isVip'])
+            self.assertEqual(api.call_count, 2)
+
+    def test_public_alipay_close_missing_trade_waits_for_cashier_window(self):
+        buyer = self.register('self-service-window')
+        close = '/v1/payments/alipay/close'
+        with self.public_alipay() as api:
+            oid = self.request('/v1/payments/alipay/checkout',
+                               {'planId': 'month', 'expectedPriceFen': 990}, buyer)[1]['orderId']
+            body = {'orderId': oid}
+            status, result = self.request(close, body, buyer)
+            self.assertEqual(status, 200)
+            self.assertEqual(result['status'], 'created')
+            self.assertEqual(result['reason'], 'cashier_window')
+            self.assertGreater(result['retryAfterSeconds'], 0)
+            self.assertEqual(self.request('/v1/stones', token=buyer)[1]['pendingOrder']['id'], oid)
+            self.assertEqual(api.call_args_list[0].args[0], 'alipay.trade.query')
+
+            # A GET must never cancel a missing trade, even after the deadline.
+            old = (datetime.now(timezone.utc) - timedelta(days=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            with server.connect() as db:
+                db.execute('UPDATE payment_orders SET created_at=? WHERE id=?', (old, oid))
+                db.commit()
+            order_path = '/v1/payments/alipay/orders/' + oid
+            self.assertEqual(self.request(order_path, token=buyer)[1]['status'], 'created')
+            self.assertEqual(self.request('/v1/stones', token=buyer)[1]['pendingOrder']['id'], oid)
+
+            # Do not rely on a previous miss. An unverifiable result cannot
+            # authorize local cancellation even for an old order.
+            missing = api.return_value
+            for invalid in (server.PaymentUnavailable('模拟查单验签失败'),
+                            dict(missing, out_trade_no='DS' + 'a' * 40)):
+                api.side_effect = [missing, invalid]
+                self.assertEqual(self.request(close, body, buyer)[0], 503)
+                self.assertEqual(self.request('/v1/stones', token=buyer)[1]['pendingOrder']['id'], oid)
+            api.side_effect = None
+            api.reset_mock()
+            status, result = self.request(close, body, buyer)
+            self.assertEqual((status, result['status']), (200, 'closed'))
+            self.assertEqual([call.args[:2] for call in api.call_args_list],
+                             [('alipay.trade.query', {'out_trade_no': oid})] * 2)
+            api.reset_mock()
+            status, result = self.request(close, body, buyer)
+            self.assertEqual((status, result['status']), (200, 'closed'))
+            api.assert_not_called()
+            wallet = self.request('/v1/stones', token=buyer)[1]
+            self.assertIsNone(wallet['pendingOrder'])
+            self.assertEqual(wallet['plans'][0]['priceFen'], 990)
+            self.assertFalse(self.request('/v1/profile', token=buyer)[1]['isVip'])
+
+    def test_public_alipay_close_is_idempotent_for_terminal_orders(self):
+        close = '/v1/payments/alipay/close'
+        for trade, expected in (('TRADE_CLOSED', 'closed'), ('TRADE_SUCCESS', 'paid')):
+            with self.subTest(trade=trade), self.public_alipay() as api:
+                buyer = self.register('self-service-terminal-' + expected)
+                oid = self.request('/v1/payments/alipay/checkout',
+                                   {'planId': 'month', 'expectedPriceFen': 990}, buyer)[1]['orderId']
+                api.return_value = {'code': '10000', 'out_trade_no': oid, 'trade_status': trade,
+                                    'trade_no': 'terminal-' + expected, 'total_amount': '9.90'}
+                for _ in range(2):
+                    status, result = self.request(close, {'orderId': oid}, buyer)
+                    self.assertEqual((status, result['status']), (200, expected))
+                self.assertEqual([call.args[0] for call in api.call_args_list],
+                                 ['alipay.trade.query'])
+                self.assertEqual(self.request('/v1/profile', token=buyer)[1]['isVip'],
+                                 expected == 'paid')
+                self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+                if expected == 'paid':
+                    with server.connect() as db:
+                        db.execute("UPDATE payment_orders SET status='refunded' WHERE id=?", (oid,))
+                        db.commit()
+                    api.reset_mock()
+                    status, result = self.request(close, {'orderId': oid}, buyer)
+                    self.assertEqual((status, result['status']), (200, 'refunded'))
+                    api.assert_not_called()
+
+    def test_public_alipay_close_reconciles_uncertain_gateway_result(self):
+        close = '/v1/payments/alipay/close'
+        for trade, expected in (('TRADE_SUCCESS', 'paid'), ('TRADE_CLOSED', 'closed'),
+                                ('WAIT_BUYER_PAY', 'created'), (None, 'created')):
+            with self.subTest(trade=trade), self.public_alipay() as api:
+                buyer = self.register('self-service-recheck-' + str(trade).lower())
+                oid = self.request('/v1/payments/alipay/checkout',
+                                   {'planId': 'month', 'expectedPriceFen': 990}, buyer)[1]['orderId']
+                waiting = {'code': '10000', 'out_trade_no': oid, 'trade_status': 'WAIT_BUYER_PAY'}
+                # The signed API wrapper raises PaymentUnavailable on timeouts
+                # and non-success responses. Only a verified recheck can settle.
+                failure = server.PaymentUnavailable('模拟关单失败' if trade else '模拟超时')
+                if trade == 'WAIT_BUYER_PAY':
+                    # A success code for another order cannot close this one.
+                    failure = {'code': '10000', 'out_trade_no': 'DS' + 'a' * 40}
+                recheck = (dict(waiting, trade_status=trade, trade_no='close-race-' + expected,
+                                total_amount='9.90') if trade else
+                           server.PaymentUnavailable('模拟复查失败'))
+                api.side_effect = [waiting, failure, recheck]
+                status, result = self.request(close, {'orderId': oid}, buyer)
+                self.assertEqual([call.args[0] for call in api.call_args_list],
+                                 ['alipay.trade.query', 'alipay.trade.close', 'alipay.trade.query'])
+                wallet = self.request('/v1/stones', token=buyer)[1]
+                if expected == 'created':
+                    self.assertEqual(status, 503)
+                    self.assertEqual(wallet['pendingOrder']['id'], oid)
+                else:
+                    self.assertEqual((status, result['status']), (200, expected))
+                    self.assertIsNone(wallet['pendingOrder'])
+                self.assertEqual(self.request('/v1/profile', token=buyer)[1]['isVip'],
+                                 expected == 'paid')
+
+    def test_public_alipay_resume_detects_gateway_closure_without_replacement(self):
+        buyer = self.register('self-service-closed')
+        data = {'planId': 'quarter', 'expectedPriceFen': 3590}
+        checkout = '/v1/payments/alipay/checkout'
+        with self.public_alipay() as api:
+            oid = self.request(checkout, data, buyer)[1]['orderId']
+            api.return_value = {'code': '10000', 'out_trade_no': oid,
+                                'trade_status': 'TRADE_CLOSED'}
+            self.assertEqual(self.request(checkout, dict(data, resumeOrderId=oid), buyer)[0], 400)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+            self.assertEqual(self.request('/v1/payments/alipay/orders/' + oid,
+                                          token=buyer)[1]['status'], 'closed')
+
+    def test_public_alipay_paid_lifetime_plan_prevents_further_checkout(self):
+        buyer = self.register('self-service-permanent')
+        checkout = '/v1/payments/alipay/checkout'
+        data = {'planId': 'lifetime', 'expectedPriceFen': 23900}
+        with self.public_alipay() as api:
+            oid = self.request(checkout, data, buyer)[1]['orderId']
+            api.return_value = {'code': '10000', 'out_trade_no': oid,
+                                'trade_no': 'test-trade-permanent', 'total_amount': '239.00',
+                                'trade_status': 'TRADE_SUCCESS'}
+            # A signed query can arrive before the notification. Retrying the
+            # purchase must reconcile the existing payment and stop there.
+            self.assertEqual(self.request(checkout, dict(data, resumeOrderId=oid), buyer)[0], 400)
+            order = self.request('/v1/payments/alipay/orders/' + oid, token=buyer)[1]
+            self.assertEqual(order['status'], 'paid')
+            self.assertTrue(self.request('/v1/profile', token=buyer)[1]['isVip'])
+            self.assertFalse(self.request('/v1/payments/alipay/offer', token=buyer)[1]['available'])
+            self.assertEqual(self.request(checkout, data, buyer)[0], 400)
+            wallet = self.request('/v1/stones', token=buyer)[1]
+            self.assertIsNone(wallet['pendingOrder'])
+            self.assertFalse(wallet['cashPaymentOpen'])
+
+    def test_public_alipay_concurrent_checkouts_share_one_order(self):
+        buyer = self.register('self-service-concurrent')
+        barrier = threading.Barrier(3, timeout=10)
+
+        def buy():
+            barrier.wait()
+            return self.request('/v1/payments/alipay/checkout',
+                                {'planId': 'month', 'expectedPriceFen': 990}, buyer)
+
+        with self.public_alipay(), ThreadPoolExecutor(max_workers=3) as pool:
+            submitted = [pool.submit(buy) for _ in range(3)]
+            results = [task.result(timeout=20) for task in submitted]
+        self.assertEqual([s for s, _ in results], [200, 200, 200])
+        oid = results[0][1]['orderId']
+        self.assertEqual({(d['orderId'], d['amountFen']) for _, d in results}, {(oid, 990)})
+        with server.connect() as db:
+            rows = db.execute('''SELECT id,status FROM payment_orders
+                    WHERE user_id=(SELECT user_id FROM sessions WHERE token=?)''',
+                              (server.hashlib.sha256(buyer.encode()).hexdigest(),)).fetchall()
+        self.assertEqual([tuple(row) for row in rows], [(oid, 'created')])
+
+    def test_public_alipay_delayed_notification_credits_once_after_sales_stop(self):
+        buyer = self.register('self-service-notify')
+        data = {'planId': 'month', 'expectedPriceFen': 990}
+        checkout = '/v1/payments/alipay/checkout'
+        notify = '/v1/payments/alipay/notify'
+        with self.public_alipay():
+            oid = self.request(checkout, data, buyer)[1]['orderId']
+            notification = {
+                'app_id': server.ALIPAY_APP_ID, 'seller_id': server.ALIPAY_SELLER_ID,
+                'out_trade_no': oid, 'trade_no': 'public-test-trade-01',
+                'trade_status': 'TRADE_SUCCESS', 'total_amount': '9.90',
+                'sign_type': 'RSA2', 'sign': 'fake-signature',
+            }
+            with mock.patch.multiple(server, ALIPAY_SELF_SERVICE=False,
+                                     MEMBERSHIP_PURCHASES_OPEN=False), \
+                    mock.patch.object(server, 'alipay_signature_valid', return_value=False) as verify:
+                self.assertEqual(self.form_request(notify, notification), (400, 'failure'))
+                verify.assert_called_once()
+                verify.return_value = True
+                for changes in ({'total_amount': '0.01'}, {'seller_id': 'wrong-seller'},
+                                {'app_id': 'wrong-app'}):
+                    self.assertEqual(self.form_request(notify, dict(notification, **changes)),
+                                     (400, 'failure'))
+                self.assertFalse(self.request('/v1/profile', token=buyer)[1]['isVip'])
+                self.assertEqual(self.form_request(notify, notification), (200, 'success'))
+                profile = self.request('/v1/profile', token=buyer)[1]
+                self.assertTrue(profile['isVip'])
+                self.assertFalse(profile['isPaymentAuthor'])
+                self.assertEqual(self.form_request(notify, notification), (200, 'success'))
+                self.assertEqual(self.form_request(notify, dict(notification, trade_no='other-trade-no')),
+                                 (400, 'failure'))
+                self.assertEqual(self.request('/v1/profile', token=buyer)[1]['vipExpiresAt'],
+                                 profile['vipExpiresAt'])
+                order = self.request('/v1/payments/alipay/orders/' + oid, token=buyer)[1]
+                self.assertEqual(order['status'], 'paid')
+                self.assertNotIn('provider_trade_no', order)
+            notices = self.request('/v1/notifications', token=buyer)[1]['items']
+            self.assertEqual(sum(n['type'] == 'vip_granted' for n in notices), 1)
+            self.assertEqual(self.request('/v1/payments/alipay/refund', {'orderId': oid}, buyer)[0], 401)
+            self.assertEqual(self.request('/v1/vip/plans', token=buyer)[0], 401)
+            self.assertEqual(self.request('/v1/stones', token=buyer)[1]['plans'][0]['priceFen'], 1590)
+            self.assertEqual(self.request(checkout, data, buyer)[0], 400)
+            self.assertEqual(self.request(checkout, dict(data, expectedPriceFen=1590,
+                                                          resumeOrderId=oid), buyer)[0], 400)
+            self.assertIsNone(self.request('/v1/stones', token=buyer)[1]['pendingOrder'])
+
     def test_alipay_checkout_notification_is_signed_idempotent_and_server_granted(self):
         learner = self.payment_author('alipay-learner')
         # Payment remains invisible until every production-only setting exists.
@@ -1036,16 +1502,14 @@ class ApiTests(unittest.TestCase):
             status, offer = self.request('/v1/payments/alipay/offer', token=learner)
             self.assertEqual(status, 200)
             self.assertTrue(offer['available'])
-            self.assertEqual(offer['plans'][0]['displayPrice'], '1.00')
+            self.assertEqual(offer['plans'][0]['displayPrice'], '9.90')
             status, checkout = self.request('/v1/payments/alipay/checkout',
                                             {'planId': 'month'}, learner)
         self.assertEqual(status, 200)
-        self.assertEqual(checkout['amountFen'], 100)
-        # A pending checkout does not consume the introductory price.  A
-        # retry resumes this immutable ¥1 order instead of silently creating
-        # a ¥6.9 replacement.
+        self.assertEqual(checkout['amountFen'], 990)
+        # Retrying a pending checkout preserves its original introductory price.
         renewed_offer = self.request('/v1/payments/alipay/offer', token=learner)[1]
-        self.assertEqual(renewed_offer['plans'][0]['priceFen'], 100)
+        self.assertEqual(renewed_offer['plans'][0]['priceFen'], 990)
         self.assertTrue(renewed_offer['plans'][0]['introOffer'])
         self.assertIn('method=alipay.trade.page.pay', checkout['checkoutUrl'])
         order_id = checkout['orderId']
@@ -1075,7 +1539,7 @@ class ApiTests(unittest.TestCase):
             'seller_id': '2088000000000001',
             'out_trade_no': order_id,
             'trade_no': '20261019000000000001',
-            'total_amount': '1.00',
+            'total_amount': '9.90',
             'trade_status': 'TRADE_SUCCESS',
             'sign_type': 'RSA2',
             'sign': 'not-checked-in-this-route-test',
@@ -1108,8 +1572,10 @@ class ApiTests(unittest.TestCase):
             len([item for item in notices['items']
                  if item['type'] == 'vip_granted']), 1)
         used_offer = self.request('/v1/payments/alipay/offer', token=learner)[1]
-        self.assertEqual(used_offer['plans'][0]['priceFen'], 690)
+        self.assertEqual(used_offer['plans'][0]['priceFen'], 1590)
         self.assertFalse(used_offer['plans'][0]['introOffer'])
+        self.assertEqual(used_offer['plans'][0]['description'],
+                         '每月 ¥15.90，手动续费，不自动扣款')
         with server.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM payment_orders WHERE id=?',
                                         (order_id,)).fetchone()[0], 1)
@@ -1121,19 +1587,19 @@ class ApiTests(unittest.TestCase):
             first_status, first = self.request('/v1/payments/alipay/checkout',
                                                {'planId': 'month'}, learner)
             self.assertEqual(first_status, 200)
-            self.assertEqual(first['amountFen'], 100)
+            self.assertEqual(first['amountFen'], 990)
             second_status, second = self.request('/v1/payments/alipay/checkout',
                                                  {'planId': 'month'}, learner)
             self.assertEqual(second_status, 200)
             self.assertEqual(second['orderId'], first['orderId'])
-            self.assertEqual(second['amountFen'], 100)
+            self.assertEqual(second['amountFen'], 990)
             # Do not turn a duplicate click into a charge for a different plan.
             status, rejected = self.request('/v1/payments/alipay/checkout',
                                             {'planId': 'quarter'}, learner)
         self.assertEqual(status, 400)
         self.assertIn('未完成订单', rejected['error'])
         offer = self.request('/v1/payments/alipay/offer', token=learner)[1]
-        self.assertEqual(offer['plans'][0]['priceFen'], 100)
+        self.assertEqual(offer['plans'][0]['priceFen'], 990)
         with server.connect() as db:
             self.assertEqual(db.execute('''SELECT COUNT(*) FROM payment_orders
                     WHERE user_id=(SELECT user_id FROM sessions WHERE token=?)''',
@@ -1155,7 +1621,7 @@ class ApiTests(unittest.TestCase):
                         '2026-10-20T00:00:00Z', 1, 'month'))
             db.commit()
             plans = server.vip_plan_catalog(db, uid)
-        self.assertEqual(plans[0]['priceFen'], 690)
+        self.assertEqual(plans[0]['priceFen'], 1590)
         self.assertFalse(plans[0]['introOffer'])
 
     def test_alipay_order_reconciles_a_verified_trade_query_after_missed_notify(self):
@@ -1166,7 +1632,7 @@ class ApiTests(unittest.TestCase):
                                     {'planId': 'quarter'}, learner)[1]
             result = {
                 'code': '10000', 'out_trade_no': checkout['orderId'],
-                'trade_no': '20261020000000000003', 'total_amount': '15.90',
+                'trade_no': '20261020000000000003', 'total_amount': '35.90',
                 'trade_status': 'TRADE_SUCCESS',
             }
             with mock.patch.object(server, 'call_alipay_api',
@@ -1238,7 +1704,7 @@ class ApiTests(unittest.TestCase):
         learner = self.payment_author('wechat-learner')
         unavailable = self.request('/v1/payments/wechat/offer', token=learner)[1]
         self.assertFalse(unavailable['available'])
-        self.assertEqual(unavailable['plans'][0]['displayPrice'], '1.00')
+        self.assertEqual(unavailable['plans'][0]['displayPrice'], '9.90')
         with self.wechat_settings(), mock.patch.object(
                 server, 'call_wechat_api', return_value={
                     'code_url': 'weixin://wxpay/bizpayurl?pr=test-code'}):
@@ -1246,7 +1712,7 @@ class ApiTests(unittest.TestCase):
                                             {'planId': 'quarter'}, learner)
         self.assertEqual(status, 200)
         self.assertEqual(checkout['provider'], 'wechat_pay')
-        self.assertEqual(checkout['amountFen'], 1590)
+        self.assertEqual(checkout['amountFen'], 3590)
         order_id = checkout['orderId']
         with self.wechat_settings(), mock.patch.object(
                 server, 'call_wechat_api', return_value={
@@ -1260,7 +1726,7 @@ class ApiTests(unittest.TestCase):
             'appid': 'wx1234567890123456', 'mchid': '1900000001',
             'out_trade_no': order_id, 'transaction_id': '420000000000000001',
             'trade_state': 'SUCCESS',
-            'amount': {'total': 1590, 'currency': 'CNY'},
+            'amount': {'total': 3590, 'currency': 'CNY'},
         }
         api_key = b'0123456789abcdef0123456789abcdef'
         nonce = '0123456789ab'
@@ -1358,6 +1824,8 @@ class ApiTests(unittest.TestCase):
         def refund_and_newer_payment(method, payload, config):
             self.assertEqual(method, 'alipay.trade.refund')
             self.assertEqual(payload['out_request_no'], saved['refund_request_no'])
+            # Refund the original quarterly charge, not the current price.
+            self.assertEqual(payload['refund_amount'], '15.90')
             # Simulate a later verified purchase landing while the refund
             # request is in flight. The refund must not overwrite it.
             with server.connect() as db:

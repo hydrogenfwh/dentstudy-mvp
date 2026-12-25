@@ -11,7 +11,7 @@
 
 ## 后端部署
 
-- 以生产 HTTP 应用服务器/框架替换 Python `http.server` 开发服务器；HTTPS、限流、邮件验证、密码重置、日志审计、监控、备份恢复、账号注销与数据导出需补齐。
+- 以生产 HTTP 应用服务器/框架替换 Python `http.server` 开发服务器；HTTPS、限流、邮件验证、日志审计、监控、备份恢复、账号注销与数据导出需补齐。
 - 不把 SQLite 数据库、密钥或用户日志提交到代码仓库。可使用 `DENTSTUDY_DB` 配置数据库路径。
 - 正式题库采用经过审核的发布文件，用 `DENTSTUDY_BANK` 指定；生产题库校验不得放宽为演示模式。
 - 大数据量时将事件表迁移 PostgreSQL；支持游标增量同步、事件压缩与分页；移动端用 SQLite 保存大题库和事件。
@@ -40,3 +40,19 @@
 3. 将 [量化模型文件](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF) 放入 `/opt/dentstudy-livliv-tts/models/`。核对 `qwen-talker-0.6b-base-Q4_K_M.gguf` 的 SHA-256 为 `4b468ec7b1f62b90ef4ca316c0aa57deadfd54b2cf9651703ea753cedaf04226`，`qwen-tokenizer-12hz-Q4_K_M.gguf` 为 `cf3788b4d50aaa665fb6e57c170396aae03a3555fea52d2b5d0cda902d658039`。
 4. 随后端一起部署 `backend/livliv_refs/` 和 `mobile/web/livliv/voices/lines.json`。更新某个角色时，用 `qwen-codec --model <codec.gguf> --talker <talker.gguf> -i <角色.wav>` 生成配套的两个参考文件。
 5. 安装 `deploy/dentstudy-livliv-tts.service` 到 systemd，运行 `systemctl daemon-reload` 和 `systemctl enable --now dentstudy-livliv-tts`。重启该服务可清除短期音频缓存。部署后分别用访客和作者身份打开互动空间，验证访客问候、作者对话、切换音色和停止朗读。
+
+
+## 密码重置邮件
+
+主站通过后台线程发送 DENTSTUDY 邮件，运行时不依赖本机、聊天客户端或浏览器。部署时需同时包含 `backend/password_reset.py`、`backend/password_reset.html`、`backend/reset_mail.py` 及对应的 `server.py`。重置链接固定指向 `https://dentstudy.uno/api/v1/auth/reset-password`，其他站点部署前应替换为自有的 HTTPS 域名。
+
+1. 发件账号须支持 [Google 应用专用密码](https://support.google.com/accounts/answer/185833?hl=zh-Hans)。开启两步验证，为 DENTSTUDY 单独生成一项。建议使用专用发件账号。不要在聊天、命令行参数或仓库中写入密码。
+2. 先核实目标主机的 SSH 身份。在可信的本地终端运行 `python3 deploy/configure_reset_mail.py sender@gmail.com ssh -o StrictHostKeyChecking=yes user@host`，替换发件地址和部署主机。终端提示后输入应用专用密码。远端需要 Python 3.11、可写的受限配置目录及到 `smtp.gmail.com:587` 的出站 TLS 连接。
+3. 安装程序在服务器上验证 Gmail 登录，然后原子写入权限为 0600 的 `/etc/dentstudy/reset-mail.json`。文件应归服务运行用户所有。容器部署时只读挂载此文件，必要时通过 `DENTSTUDY_RESET_MAIL_FILE` 指定路径。程序热读取配置，轮换时重跑安装程序即可。
+4. 用有权收信的测试账号从登录框申请重置，检查邮件称呼、链接、重新登录和旧链接失效。未配置时接口返回 503。遇到投递问题时仅查看服务日志中的异常类别，禁止开启 SMTP 调试或记录请求体、邮件正文及链接。
+
+发送队列仅存用户 ID、任务 ID 和调度信息，密码变更、邮箱变更或注销会取消未完成的任务。后台对临时故障最多重试四次，任务 15 分钟后过期。Gmail 接收邮件后，主站保存一次性令牌的摘要并开始计算 30 分钟有效期。用户只有在保存新密码后才会被注销旧会话。
+
+每个邮箱每分钟最多申请一次，每小时至多五次。每个来源每 15 分钟最多申请 12 次。全站每小时最多处理 600 条申请，每 24 小时最多 350 个邮件任务。邮箱和来源的限流记录使用带密钥的摘要。若无效或过期凭据导致 Gmail 拒绝身份验证，请轮换授权。
+
+私有讲义、试卷、受限牙模和用户投稿均独立存放。生产镜像不打包这些目录，部署到新环境时按既有权限从独立来源挂载，避免向公开资源目录复制正文。

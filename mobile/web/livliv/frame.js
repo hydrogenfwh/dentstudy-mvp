@@ -1,5 +1,3 @@
-import { Player } from './dist/index.js';
-
 const canvas = document.querySelector('#stage');
 const cover = document.querySelector('#cover');
 const error = document.querySelector('#error');
@@ -76,16 +74,42 @@ window.addEventListener('message', (event) => {
   }
 });
 
+// Teardown must also apply during an unfinished model load.
+let disposed = false;
+window.addEventListener('pagehide', () => {
+  disposed = true;
+  player?.dispose();
+  player = null;
+  ready = false;
+}, {once: true});
+
+function showCover() {
+  if (disposed) return;
+  const available = cover.naturalWidth > 0;
+  error.style.display = available ? 'none' : 'grid';
+  document.documentElement.dataset.playerReady = available ? 'cover' : 'failed';
+}
+
 try {
-  if (!Player.isSupported()) throw new Error('WebGL2 unavailable');
+  const {Player} = await import('./dist/index.js');
+  if (disposed || !Player.isSupported()) throw new Error('WebGL2 unavailable');
   player = new Player(canvas, { followPointer: false, maxPixelRatio: 1.5 });
   await player.load(modelPath);
-  ready = true;
-  document.documentElement.dataset.playerReady = 'true';
-  applyPose(pending.pose, pending.expression);
-  cover.style.display = 'none';
+  if (!disposed) {
+    ready = true;
+    applyPose(pending.pose, pending.expression);
+    cover.style.display = 'none';
+    document.documentElement.dataset.playerReady = 'true';
+  }
 } catch (e) {
-  console.error('LivLiv preview failed:', e);
-  if (!cover.complete || !cover.naturalWidth) error.style.display = 'grid';
+  if (!disposed) {
+    ready = false;
+    player?.dispose();
+    player = null;
+    if (cover.complete) showCover();
+    else {
+      cover.addEventListener('load', showCover, {once: true});
+      cover.addEventListener('error', showCover, {once: true});
+    }
+  }
 }
-window.addEventListener('pagehide', () => player?.dispose(), { once: true });

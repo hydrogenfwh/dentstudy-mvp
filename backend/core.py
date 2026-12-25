@@ -18,6 +18,10 @@ def reduce_events(events, questions):
     bank = {q['id']: q for q in questions}
     for event in sorted(events, key=lambda e: (datetime.fromisoformat(e['at'].replace('Z', '+00:00')), e['id'])):
         qid = event['questionId']
+        # Withdrawn questions keep their immutable events. As on the client,
+        # only questions in this bank can be graded or scheduled for review.
+        if qid not in bank:
+            continue
         state = states.setdefault(qid, dict(stage=-1, due=None, lastDay=None,
             wrong=False, favorite=False, note='', grade=None))
         kind, value = event['kind'], event.get('value')

@@ -176,6 +176,7 @@ void main() {
     expect(app.teal, app.themeColors['forest']);
     expect(app.paper, Color.lerp(Colors.white, app.themeColors['rose'], .045));
     await tester.ensureVisible(find.text('玻璃质感'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('玻璃质感'));
     await tester.pumpAndSettle();
     expect(app.store.glassEnabled, isTrue);

@@ -52,7 +52,7 @@ class _StudySessionState extends State<StudySession>
   Timer? timer;
   int seconds = 0;
   bool autoSubmitAttempted = false;
-  bool confirmingExam = false;
+  DialogRoute<bool>? confirmation;
   Question get q => widget.questions[index];
   Question get displayed => widget.questions[viewingIndex ?? index];
   bool get isViewingHistory => viewingIndex != null;
@@ -78,7 +78,7 @@ class _StudySessionState extends State<StudySession>
     finished = data['finished'] == true;
     revealed = !widget.exam &&
         data['revealed'] == true &&
-        (answers[q.id]?.trim().isNotEmpty ?? false);
+        q.acceptsAnswer(answers[q.id]);
     while (!widget.exam &&
         !finished &&
         index < widget.questions.length &&
@@ -125,6 +125,10 @@ class _StudySessionState extends State<StudySession>
     super.setState(() => seconds = max(0, (millisecondsLeft + 999) ~/ 1000));
     if (millisecondsLeft <= 0 && !busy && !autoSubmitAttempted) {
       autoSubmitAttempted = true;
+      final dialog = confirmation;
+      if (dialog != null && dialog.isActive) {
+        dialog.navigator?.removeRoute(dialog);
+      }
       unawaited(submitExam());
     }
   }
@@ -161,10 +165,8 @@ class _StudySessionState extends State<StudySession>
         // The next question is now visible. Persist that position before
         // re-enabling actions so an immediate browser refresh cannot reopen
         // the question that was already graded.
-        await widget.journal.capture(snapshot());
-        if (widget.journal.error != null) {
-          throw Exception(widget.journal.error);
-        }
+        final error = await widget.journal.capture(snapshot());
+        if (error != null) throw Exception(error);
       }
     } catch (e) {
       if (mounted) message(context, '保存失败，请重试：$e');
@@ -215,8 +217,7 @@ class _StudySessionState extends State<StudySession>
     if (finished) return true;
     super.setState(() => busy = true);
     try {
-      await widget.journal.capture(snapshot());
-      final error = widget.journal.error;
+      final error = await widget.journal.capture(snapshot());
       if (error == null) return true;
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -266,12 +267,12 @@ class _StudySessionState extends State<StudySession>
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
-            if (!finished && isViewingHistory)
+            if (!finished && !widget.exam && isViewingHistory)
               TextButton(
                 onPressed: () => setState(() => viewingIndex = null),
                 child: Text(tr('回到当前题')),
               )
-            else if (!finished && previous != null)
+            else if (!finished && !widget.exam && previous != null)
               TextButton(
                 onPressed: busy
                     ? null
@@ -299,6 +300,7 @@ class _StudySessionState extends State<StudySession>
         ),
         body: PracticeScrollView(
           page: (finished, finished ? null : displayed.id, isViewingHistory),
+          revealResult: !finished && revealed && !isViewingHistory,
           children: finished
               ? [
                   SessionSummary(journal: widget.journal),
@@ -315,6 +317,11 @@ class _StudySessionState extends State<StudySession>
     final selected = answers[question.id];
     final previous = previousAnsweredIndex;
     final answerShown = isViewingHistory || revealed;
+    final committedExamAnswer = widget.exam && saved.contains(question.id);
+    final answerLocked = answerShown ||
+        committedExamAnswer ||
+        busy ||
+        (widget.exam && seconds == 0);
     final colors = Theme.of(context).colorScheme;
     final wrong = question.answer != null && selected != question.answer;
     final last = index + 1 == widget.questions.length;
@@ -326,7 +333,8 @@ class _StudySessionState extends State<StudySession>
       ),
       PracticeQuestionStem(question: question),
       QuestionTools(question: question, store: widget.journal.store),
-      if (question.isMultipleChoice && !answerShown)
+      if (committedExamAnswer) Text(tr('本题已提交')),
+      if (question.isMultipleChoice && !answerShown && !committedExamAnswer)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(tr(widget.exam ? '多选题 · 选完后进入下一题' : '多选题 · 选完后提交')),
@@ -338,13 +346,15 @@ class _StudySessionState extends State<StudySession>
             option: option,
             answer: selected,
             revealed: answerShown,
-            onPressed: answerShown || busy
+            onPressed: answerLocked
                 ? null
                 : () {
                     if (q.id == question.id &&
                         !isViewingHistory &&
                         !revealed &&
-                        !busy) {
+                        !busy &&
+                        !(widget.exam &&
+                            (seconds == 0 || saved.contains(question.id)))) {
                       setState(() => answers[question.id] =
                           question.choose(answers[question.id], option.key));
                     }
@@ -363,8 +373,14 @@ class _StudySessionState extends State<StudySession>
           initialValue: selected,
           minLines: 3,
           maxLines: 6,
-          enabled: !busy,
-          decoration: InputDecoration(labelText: tr('写下你的分析要点')),
+          enabled: !answerLocked,
+          decoration: InputDecoration(
+            labelText: tr('写下你的分析要点'),
+            errorText:
+                (selected?.runes.length ?? 0) > Question.maxWrittenAnswerLength
+                    ? tr('作答请控制在 20000 字以内')
+                    : null,
+          ),
           onChanged: (value) {
             if (!busy) setState(() => answers[question.id] = value);
           },
@@ -462,13 +478,13 @@ class _StudySessionState extends State<StudySession>
       ] else ...[
         const SizedBox(height: 8),
         FilledButton(
-          onPressed: selected?.trim().isNotEmpty == true && !busy
+          onPressed: question.acceptsAnswer(selected) && !busy
               ? () {
                   if (q.id == question.id &&
                       !isViewingHistory &&
                       !busy &&
                       !revealed &&
-                      answers[question.id]?.trim().isNotEmpty == true) {
+                      question.acceptsAnswer(answers[question.id])) {
                     FocusScope.of(context).unfocus();
                     setState(() => revealed = true);
                   }
@@ -481,26 +497,39 @@ class _StudySessionState extends State<StudySession>
   }
 
   Future<void> confirmSubmit() async {
-    if (busy || finished || confirmingExam) return;
-    confirmingExam = true;
+    if (busy || finished || confirmation != null) return;
+    if (seconds == 0) {
+      await submitExam();
+      return;
+    }
+    final invalid = widget.questions.indexWhere((q) =>
+        q.answer == null &&
+        (answers[q.id]?.runes.length ?? 0) > Question.maxWrittenAnswerLength);
+    if (invalid >= 0) {
+      setState(() => index = invalid);
+      message(context, tr('作答请控制在 20000 字以内'));
+      return;
+    }
+    final dialog = DialogRoute<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: Text(tr('确认交卷')),
+                content: Text(
+                    tr('未答客观题记 0 分。主观题对照要点自评，不计入自动得分。答对题目先按“蒙对 / 不稳”安排复习。')),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: Text(tr('继续检查'))),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: Text(tr('交卷')))
+                ]));
+    confirmation = dialog;
     try {
-      final ok = await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-                  title: Text(tr('确认交卷')),
-                  content: Text(
-                      tr('未答客观题记 0 分。主观题对照要点自评，不计入自动得分。答对题目先按“蒙对 / 不稳”安排复习。')),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(c, false),
-                        child: Text(tr('继续检查'))),
-                    FilledButton(
-                        onPressed: () => Navigator.pop(c, true),
-                        child: Text(tr('交卷')))
-                  ]));
+      final ok = await Navigator.of(context).push(dialog);
       if (ok == true && mounted) await submitExam();
     } finally {
-      confirmingExam = false;
+      confirmation = null;
     }
   }
 
@@ -543,10 +572,13 @@ class _StudySessionState extends State<StudySession>
                           QuestionTools(
                               question: question, store: widget.journal.store),
                           PracticeExplanation(question: question),
+                          if (question.answer == null &&
+                              (answers[question.id]?.runes.length ?? 0) >
+                                  Question.maxWrittenAnswerLength)
+                            Text(tr('作答请控制在 20000 字以内')),
                           if (widget.exam &&
                               question.answer == null &&
-                              (answers[question.id]?.trim().isNotEmpty ??
-                                  false) &&
+                              question.acceptsAnswer(answers[question.id]) &&
                               !saved.contains(question.id)) ...[
                             SizedBox(height: 12),
                             Text(tr('对照要点后自评（仅保存一次）')),
@@ -557,6 +589,9 @@ class _StudySessionState extends State<StudySession>
                                         onPressed: busy
                                             ? null
                                             : () => safely(context, () async {
+                                                  if (busy ||
+                                                      saved.contains(
+                                                          question.id)) return;
                                                   setState(() => busy = true);
                                                   try {
                                                     await save(question, g,
@@ -576,7 +611,10 @@ class _StudySessionState extends State<StudySession>
                           ],
                           if (saved.contains(question.id))
                             Text(
-                                '下次复习：${widget.journal.store.learning.states[question.id]?.due ?? '—'}',
+                                questionReviewText(
+                                    widget.journal.store.learning
+                                        .states[question.id]?.due,
+                                    widget.journal.store.today),
                                 style: TextStyle(
                                     color: colors.primary, fontSize: 12))
                         ]))

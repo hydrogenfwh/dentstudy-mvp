@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, noarchive, noimageindex">
+<meta name="referrer" content="same-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>八科讲义 · 齿间 DentStudy</title>
+<link rel="icon" href="/assets/assets/brand-logo.png">
+<link rel="stylesheet" href="reader.css">
+<script src="reader.js" defer></script>
+</head>
+<body>
+<header><div class="wrap flex">
+<a class="brand flex" href="/"><img alt="" src="/assets/assets/brand-logo.png" width="30" height="30">齿间</a>
+<span class="sep">/</span><a href="#/" id="home">八科讲义</a>
+<div class="push flex">
+<button id="langs" aria-pressed="false" hidden>中英</button>
+<button id="size" aria-label="调整字号" hidden>A<span>+</span></button>
+<button id="theme">夜间</button>
+</div></div></header>
+<div id="status" role="status" hidden></div>
+<main class="wrap">
+<section id="shelf" hidden>
+<div class="eyebrow">齿间 DentStudy　/　专业课</div>
+<h1>八科课堂讲义</h1>
+<p id="introText"></p>
+<div id="books"></div>
+</section>
+<section id="reader" hidden>
+<div class="row flex">
+<button id="tocBtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>目录</button>
+<button id="searchBtn"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>查找</button>
+<button id="markBtn" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m6 12 10-10 6 6-10 10H6zM7 18l-3 3m-2 0h11"/></svg>高光</button>
+<button id="marksBtn">我的划线</button>
+</div>
+<div class="layout">
+<aside id="toc" hidden>
+<div class="between flex"><b>章节目录</b><button id="closeToc" aria-label="关闭目录">关闭</button></div>
+<div id="chapters"></div>
+</aside>
+<div id="paper">
+<div class="running flex"><strong id="course"></strong><span id="access"></span></div>
+<div id="hint" hidden>选中文字后点「加高光」，也可轻点整段标记。点已有高光可取消。划线保存在本设备。</div>
+<article id="page" tabindex="-1" aria-label="讲义正文"></article>
+<div id="locked" hidden><h2>本页属于完整讲义</h2><p>每科前 20 页可免费阅读。VIP 已包含全部章节，无需另外付费。</p>
+<a id="trial">回到试读部分</a> <a href="/">返回主站</a></div>
+<div class="paperfoot">齿间 DentStudy · 仅供个人学习</div>
+</div></div>
+<footer><div class="pager flex"><button id="prev">‹ 上一页</button><label>第 <input id="num" aria-label="跳转页码" type="number" min="1" inputmode="numeric"> / <span id="total"></span> 页</label><button id="next">下一页 ›</button></div></footer>
+<button id="commit" hidden>加高光</button>
+</section>
+</main>
+<dialog id="panel">
+<div class="between flex"><strong id="panelTitle"></strong><button data-close>关闭</button></div>
+<div id="filters">
+<input type="search" id="query" autocomplete="off" placeholder="输入中文、英文或考点" aria-label="搜索本学科">
+<div class="flex"><select id="kind" aria-label="内容"><option value="">全部内容</option><option value="exam">历年考点</option><option value="term">英汉术语</option></select>
+<select id="school" aria-label="院校"></select><select id="year" aria-label="年份"></select></div>
+</div>
+<p id="resultInfo" role="status"></p><div id="hits"></div>
+</dialog>
+<dialog id="photo"><div class="between flex"><b>图表放大</b><button data-close>关闭</button></div><div id="zoom"><img alt="" draggable="false"></div><p id="caption"></p></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

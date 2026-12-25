@@ -30,6 +30,7 @@ void main() {
     savedToken = 'old-bearer';
     SharedPreferences.setMockInitialValues({
       'userId': 'learner',
+      'xiaochiEnabled:learner': true,
       'email': 'learner@example.test',
       'baseUrl': 'https://test.invalid/api',
       'account:learner': savedProgress,

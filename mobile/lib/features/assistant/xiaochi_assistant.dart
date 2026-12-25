@@ -56,7 +56,11 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
   final _interactionRandom = math.Random();
   late String _observedPreference;
   late String _observedVoiceMode;
-  String _observedAccount = '';
+  int _generation = 0;
+  bool _foreground = true;
+  bool _routeVisible = false;
+  bool _reduceMotion = false;
+  bool get _active => mounted && _foreground && _routeVisible && store.xiaochiEnabled;
   bool _showDafeiyuSpeech = false;
   bool _speechIsAi = false;
   final _dialogue = DafeiyuDialogueDeck();
@@ -127,20 +131,54 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
     super.initState();
     _observedPreference = _preferenceKey;
     _observedVoiceMode = store.dafeiyuVoiceMode;
-    _observedAccount = store.userId;
+    _foreground = (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed;
     store.addListener(_preferencesChanged);
     WidgetsBinding.instance.addObserver(this);
     _motion = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 2200));
-    // A perpetually ticking avatar is desirable in the app, but it prevents
-    // existing widget tests from ever reaching an idle frame. Avoid starting
-    // it only under Flutter's test binding; production and local previews
-    // retain the continuous breathing/sway motion.
-    if (!_isWidgetTest) {
-      _motion.repeat();
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleCare());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (_routeVisible == visible && _reduceMotion == reduced) return;
+    _routeVisible = visible;
+    _reduceMotion = reduced;
+    _updateActivity();
+  }
+
+  void _stopTimers() {
+    _idleTimer?.cancel();
+    _careTimer?.cancel();
+    _thinkingTimer?.cancel();
+    _holdTimer?.cancel();
+    _interactionTimer?.cancel();
+    _moodTimer?.cancel();
+  }
+
+  void _updateActivity() {
+    if (_active && !store.usesLivlivPreview && !_reduceMotion && !_isWidgetTest) {
+      if (!_motion.isAnimating) _motion.repeat();
+    } else {
+      _motion.stop();
+    }
+    if (!_active) {
+      _stopTimers();
+      _voice.stop();
+      _holding = false;
+      _showCare = false;
+      _localThinking = false;
+      _showDafeiyuSpeech = false;
+      _mood = _AvatarMood.idle;
+      return;
     }
     _scheduleSleep();
+    if (!_isWidgetTest && !store.usesInteractiveCompanion && _isAuthor && !_open) {
+      _careTimer?.cancel();
+      _careTimer = Timer(const Duration(seconds: 16), _scheduleCare);
+    }
   }
 
   void _preferencesChanged() {
@@ -154,11 +192,8 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
     _voice.stop();
     _voiceAsset = null;
     _observedPreference = _preferenceKey;
-    _idleTimer?.cancel();
-    _thinkingTimer?.cancel();
-    _interactionTimer?.cancel();
-    _careTimer?.cancel();
-    _moodTimer?.cancel();
+    _generation++;
+    _stopTimers();
     setState(() {
       _showDafeiyuSpeech = false;
       _localThinking = false;
@@ -168,25 +203,19 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
       _livlivExpression = null;
       _readyPose = null;
       _mood = _AvatarMood.idle;
-      if (_observedAccount != store.userId || !store.canChatWithCompanion || store.usesGuga || store.usesLivlivPreview) {
-        _observedAccount = store.userId;
-        _open = false;
-        _lines.removeRange(1, _lines.length);
-      }
+      _holding = false;
+      _position = null;
+      _open = false;
+      _sending = false;
+      _composer.clear();
+      _lines.removeRange(1, _lines.length);
     });
-    if (!_isWidgetTest) {
-      if (store.xiaochiEnabled) {
-        _motion.repeat();
-      } else {
-        _motion.stop();
-      }
-    }
-    _scheduleSleep();
+    _updateActivity();
   }
 
   void _scheduleSleep() {
     _idleTimer?.cancel();
-    if (!store.usesInteractiveCompanion || !store.xiaochiEnabled || _open || _sending)
+    if (!_active || !store.usesInteractiveCompanion || _open || _sending)
       return;
     _idleTimer = Timer(const Duration(seconds: 60), () {
       if (!mounted ||
@@ -230,14 +259,17 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
 
   Future<void> _playVoice({required bool manual}) async {
     final asset = _voiceAsset;
-    if (asset == null || store.dafeiyuVoiceMode == 'off') return;
+    if (!_active || !_voice.available || asset == null || store.dafeiyuVoiceMode == 'off') return;
+    final generation = _generation;
     final played = await _voice.play(asset);
-    if (!played && mounted && manual) {
+    if (!played && _active && manual && generation == _generation &&
+        asset == _voiceAsset && store.dafeiyuVoiceMode != 'off') {
       message(context, '语音暂时无法播放，请检查设备静音或浏览器设置。');
     }
   }
 
   void _poseReady(DafeiyuPose pose) {
+    if (!_active) return;
     _readyPose = pose;
     if (!_open &&
         !_localThinking &&
@@ -277,7 +309,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
   }
 
   void _thinkThen(VoidCallback response) {
-    if (!store.usesInteractiveCompanion || !store.xiaochiEnabled || _open || _holding)
+    if (!_active || !store.usesInteractiveCompanion || _open || _holding)
       return;
     _voice.stop();
     _voiceAsset = null;
@@ -322,6 +354,10 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
     if (waking) {
       _interact(DafeiyuPose.wave, _nextDialogue(DafeiyuInteraction.wake),
           interaction: DafeiyuInteraction.wake);
+    } else if (store.usesDafeiyu && _voice.available &&
+        store.dafeiyuVoiceMode != 'off') {
+      _interact(DafeiyuPose.wave, dafeiyuGreeting,
+          interaction: DafeiyuInteraction.wake);
     } else {
       _interact(DafeiyuPose.wave, store.usesLivlivPreview
           ? '来互动空间换个搭子，听听今天的问候吧。'
@@ -343,32 +379,17 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      if (!_isWidgetTest && store.xiaochiEnabled) _motion.repeat();
-      _scheduleSleep();
-    } else {
-      _voice.stop();
-      _motion.stop();
-      _idleTimer?.cancel();
-      _thinkingTimer?.cancel();
-      if (_localThinking) {
-        setState(() {
-          _localThinking = false;
-          _showDafeiyuSpeech = false;
-        });
-      }
-    }
+    final foreground = state == AppLifecycleState.resumed;
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    setState(_updateActivity);
   }
 
   @override
   void dispose() {
+    _generation++;
     _voice.dispose();
-    _thinkingTimer?.cancel();
-    _moodTimer?.cancel();
-    _careTimer?.cancel();
-    _holdTimer?.cancel();
-    _idleTimer?.cancel();
-    _interactionTimer?.cancel();
+    _stopTimers();
     store.removeListener(_preferencesChanged);
     WidgetsBinding.instance.removeObserver(this);
     _motion.dispose();
@@ -380,14 +401,15 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
   Future<void> _scheduleCare() async {
     // One quiet, local greeting at most once every three days: useful enough
     // to feel companionable without constantly interrupting study.
-    await Future<void>.delayed(const Duration(seconds: 16));
-    if (!mounted ||
+    final generation = _generation;
+    if (!_active ||
         store.usesInteractiveCompanion ||
         !store.xiaochiEnabled ||
         !_isAuthor ||
         store.token.isEmpty ||
         _open) return;
-    if (!await store.claimXiaochiGreeting() || !mounted) return;
+    if (!await store.claimXiaochiGreeting() || !_active ||
+        generation != _generation || _open) return;
     setState(() {
       _showCare = true;
       _mood = _AvatarMood.interact;
@@ -464,7 +486,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
 
   Future<void> _send() async {
     if (_sending) return;
-    final requestAccount = store.userId;
+    final generation = _generation;
     final requestCompanion = store.companionAppearance;
     final text = _composer.text.trim();
     if (text.isEmpty) return;
@@ -491,7 +513,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
           deep: _deepThinking);
       if (!mounted ||
           !store.canChatWithCompanion ||
-          store.userId != requestAccount ||
+          generation != _generation ||
           store.companionAppearance != requestCompanion) return;
       setState(() {
         _lines.add(_ChatLine('assistant', reply.text,
@@ -513,7 +535,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
     } catch (error) {
       if (!mounted ||
           !store.canChatWithCompanion ||
-          store.userId != requestAccount ||
+          generation != _generation ||
           store.companionAppearance != requestCompanion) return;
       final detail =
           error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
@@ -523,8 +545,11 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
         _mood = _AvatarMood.idle;
       });
     } finally {
-      if (mounted) setState(() => _sending = false);
-      _scrollToBottom();
+      if (mounted && generation == _generation) {
+        setState(() => _sending = false);
+        _scrollToBottom();
+        if (!_open) _scheduleSleep();
+      }
     }
   }
 
@@ -570,6 +595,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
   Future<void> _endHolding(Size size, EdgeInsets padding) async {
     _holdTimer?.cancel();
     if (!_holding) return;
+    final generation = _generation;
     final position = _position;
     if (position != null) {
       final maxX = math.max(8.0, size.width - _avatarWidth - 8);
@@ -579,12 +605,16 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
               _avatarHeight -
               (store.glassEnabled ? 104.0 : 94.0) -
               padding.bottom);
-      await store.setXiaochiPosition(position.dx / maxX, position.dy / maxY);
+      try {
+        await store.setXiaochiPosition(position.dx / maxX, position.dy / maxY);
+      } catch (_) {
+        // Keep the current drag position in memory when storage is full.
+      }
     }
     // Keep the drag state through this event turn so the tap recognizer cannot
     // also open the chat when someone simply holds the avatar in place.
     await Future<void>.delayed(Duration.zero);
-    if (mounted) {
+    if (_active && generation == _generation) {
       setState(() => _holding = false);
       _scheduleSleep();
     }
@@ -603,7 +633,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
       listenable: store, builder: (context, _) => _buildOverlay(context));
 
   Widget _buildOverlay(BuildContext context) {
-    if (!store.xiaochiEnabled) return const SizedBox.shrink();
+    if (!_active) return const SizedBox.shrink();
     final media = MediaQuery.of(context);
     final size = media.size;
     final padding = media.padding;
@@ -623,7 +653,7 @@ class _XiaochiAssistantState extends State<XiaochiAssistant>
     final chatWidth = math.min(366.0, size.width - 24);
 
     return Stack(clipBehavior: Clip.none, children: [
-      Positioned(
+      if (_open) Positioned(
           right: 12,
           bottom: (store.glassEnabled ? 92.0 : 78.0) + padding.bottom,
           child: _ChatPanel(

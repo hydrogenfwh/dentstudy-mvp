@@ -73,7 +73,7 @@ const dafeiyuDialogue = <DafeiyuInteraction, List<String>>{
   DafeiyuInteraction.wake: [
     '原来是你呀！大肥鱼醒啦，继续陪你 (｡•ᴗ•｡)',
     '醒来第一眼就看见你，今天的好心情有着落啦 ♡',
-    '小蓝鱼伸个懒腰～你想从哪件小事开始？',
+    dafeiyuGreeting,
     '收到唤醒信号！不用着急，我会陪你慢慢来 🫧',
     '哦鲸鲸～梦里的云好软，不过见到你更开心 🐳',
     '醒啦醒啦！刚才的呼噜声，就当你没听见哦 (≧▽≦)',
@@ -93,6 +93,9 @@ const dafeiyuDialogue = <DafeiyuInteraction, List<String>>{
     '刚从甜甜的梦里回来，现在轮到陪你啦 (｡･ω･｡)',
   ],
 };
+
+// Reuse a recorded line for the first tap as well as wake-up interactions.
+const dafeiyuGreeting = '小蓝鱼伸个懒腰～你想从哪件小事开始？';
 
 String? dafeiyuVoiceAsset(DafeiyuInteraction interaction, String text) {
   final index = dafeiyuDialogue[interaction]!.indexOf(text);

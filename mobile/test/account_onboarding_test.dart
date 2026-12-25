@@ -131,10 +131,10 @@ void main() {
         await tester.pumpAndSettle();
       } else {
         expect(find.text('完善个人资料'), findsNothing);
-        // Author capability now requires a read-only profile fetch at login;
-        // this must still never open onboarding or write profile data.
-        expect(profileMethods, isNotEmpty);
-        expect(profileMethods.every((method) => method == 'GET'), isTrue);
+        // A returning account with no companion opt-in should not fetch
+        // author capability or open profile onboarding.
+        expect(app.store.xiaochiEnabled, isFalse);
+        expect(profileMethods, isEmpty);
       }
       expect(completed, isTrue);
       expect(tester.takeException(), isNull);

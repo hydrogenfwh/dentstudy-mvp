@@ -49,7 +49,8 @@ void clearReturnedAlipayOrderId() {
   final parameters = Map<String, String>.from(uri.queryParameters)
     ..remove('payment')
     ..remove('order');
-  final clean =
-      uri.replace(queryParameters: parameters.isEmpty ? null : parameters);
+  final clean = parameters.isEmpty
+      ? uri.replace(query: '')
+      : uri.replace(queryParameters: parameters);
   web.window.history.replaceState(null, '', clean.toString());
 }

@@ -8,154 +8,206 @@ import 'learning_metrics.dart';
 class StatisticsPage extends StatelessWidget {
   final StartPractice onStart;
   const StatisticsPage({super.key, required this.onStart});
+
   @override
   Widget build(BuildContext context) {
     final state = store.learning;
     final metrics = LearningMetrics(state, store.questions);
-    final today = DateTime.parse(store.today);
-    final monday = today
-        .subtract(Duration(days: today.weekday - 1))
-        .toIso8601String()
-        .substring(0, 10);
-    final weekly = state.attempts
-        .where((a) => dayOf(DateTime.parse(a['at'])).compareTo(monday) >= 0)
-        .toList();
-    final objective = weekly.where((a) => a['correct'] != null).toList();
-    final times = [...store.sessions, ...store.drafts.values]
-        .where((s) =>
-            s['startedAt'] != null &&
-            dayOf(DateTime.parse(s['startedAt'])).compareTo(monday) >= 0)
-        .toList();
-    final seconds = times.fold<int>(
-        0, (sum, s) => sum + (s['elapsedSeconds'] as int? ?? 0));
+    final today = DateTime.parse('${store.today}T00:00:00Z');
     final days = List.generate(
         7,
         (i) => today
             .subtract(Duration(days: 6 - i))
             .toIso8601String()
             .substring(0, 10));
-    final counts = days
-        .map((d) => state.attempts
-            .where((a) => dayOf(DateTime.parse(a['at'])) == d)
-            .map((a) => a['questionId'])
-            .toSet()
-            .length)
-        .toList();
-    final maximum = counts.fold<int>(0, max);
+    final monday = days[7 - today.weekday];
+    final dailyQuestions = {for (final day in days) day: <String>{}};
+    final dailySeconds = <String, int>{};
+    final weeklyQuestions = <String>{};
+    var graded = 0, correct = 0;
+    for (final attempt in state.attempts) {
+      final day = dayOf(DateTime.parse(attempt['at']));
+      final id = attempt['questionId'];
+      if (id is String) dailyQuestions[day]?.add(id);
+      if (day.compareTo(monday) < 0 || !dailyQuestions.containsKey(day))
+        continue;
+      if (id is String) weeklyQuestions.add(id);
+      if (attempt['correct'] != null) {
+        graded++;
+        if (attempt['correct'] == true) correct++;
+      }
+    }
+    // Duration belongs to the start date of a session, even after resuming it.
+    for (final session in store.sessions.followedBy(store.drafts.values)) {
+      if (session['startedAt'] == null) continue;
+      final day = dayOf(DateTime.parse(session['startedAt']));
+      if (!dailyQuestions.containsKey(day)) continue;
+      dailySeconds[day] =
+          (dailySeconds[day] ?? 0) + (session['elapsedSeconds'] as int? ?? 0);
+    }
+    final times =
+        dailySeconds.entries.where((e) => e.key.compareTo(monday) >= 0);
+    final seconds = times.fold<int>(0, (sum, e) => sum + e.value);
+    final colors = Theme.of(context).colorScheme;
+    final summary = [
+      ('${weeklyQuestions.length}', '本周题数（去重）'),
+      (
+        LearningMetrics.percent(graded == 0 ? null : correct / graded),
+        '客观题正确率（按次）'
+      ),
+      (times.isEmpty ? '未记录' : '${seconds ~/ 60}分${seconds % 60}秒', '本周本机会话用时'),
+      ('${metrics.streak} 天', '连续学习'),
+    ];
     return PageBody(children: [
-      heading(tr('学习看得见'), sub: tr('本周按北京时间周一开始 · 跨学习方向统计')),
-      box(Wrap(spacing: 24, runSpacing: 18, children: [
-        _metric(
-            '${weekly.map((a) => a['questionId']).toSet().length}', '本周题数（去重）'),
-        _metric(
-            LearningMetrics.percent(objective.isEmpty
-                ? null
-                : objective.where((a) => a['correct'] == true).length /
-                    objective.length),
-            '客观题正确率（按次）'),
-        _metric(times.isEmpty ? '未记录' : '${seconds ~/ 60}分${seconds % 60}秒',
-            '本周本机会话用时'),
-        _metric('${metrics.streak} 天', '连续学习'),
-      ])),
-      const SizedBox(height: 8),
-      Text(tr('用时从新版开始记录，按会话开始日期归属；旧记录与其他设备用时未计入。'),
-          style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
-      heading(tr('近 7 天')),
-      if (maximum == 0)
-        box(Column(children: [
-          Icon(Icons.bar_chart_rounded, size: 40),
-          SizedBox(height: 12),
-          Text(tr('近 7 天还没有作答记录')),
-          Text(tr('完成一次练习后，这里会显示每天学过的题数。'))
-        ]))
-      else
-        box(SizedBox(
-            height: 160,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              for (var i = 0; i < 7; i++)
-                Expanded(
-                    child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                      Text('${counts[i]}'),
-                      const SizedBox(height: 6),
-                      Container(
-                          height: 100 * counts[i] / maximum,
-                          width: 20,
-                          decoration: BoxDecoration(
-                              color: teal.withAlpha(i == 6 ? 255 : 95),
-                              borderRadius: BorderRadius.circular(5))),
-                      const SizedBox(height: 6),
-                      Text(days[i].substring(5),
-                          style: const TextStyle(fontSize: 10))
-                    ]))
-            ]))),
-      heading(tr('下一步复盘'), sub: tr('根据错题、到期复习和正确率排序；从最需要补的章节开始')),
-      if (metrics.priorityChapters.isEmpty)
-        Text(tr('还没有需要优先复盘的章节。完成练习后会按你的真实作答生成建议。'))
-      else
-        for (final qs in metrics.priorityChapters.take(3))
-          studyCard(
-              child: ListTile(
-                  title: Text('${tr(qs.first.subject)} · ${qs.first.chapter}'),
-                  subtitle: Text(metrics.recommendation(qs)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _chapter(context, qs, metrics))),
-      heading(tr('薄弱章节'), sub: tr('已作答客观题正确率低于 80%')),
-      if (metrics.weakChapters.isEmpty)
-        Text(tr('暂无薄弱章节，完成练习后会生成建议。'))
-      else
-        for (final qs in metrics.weakChapters)
-          studyCard(
-              child: ListTile(
-                  title: Text('${tr(qs.first.subject)} · ${qs.first.chapter}'),
-                  subtitle: Text(
-                      '正确率 ${LearningMetrics.percent(metrics.accuracy(qs))} · ${metrics.attemptsFor(qs).length} 次作答\n'
-                      '${metrics.unresolvedWrong(qs) > 0 ? '建议先完成 ${metrics.unresolvedWrong(qs)} 道错题巩固' : '建议复习本章已学题目'}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _chapter(context, qs, metrics))),
+      const SizedBox(height: 18),
+      box(_SevenDayChart(
+        days: days,
+        counts: [for (final day in days) dailyQuestions[day]!.length],
+        seconds: [for (final day in days) dailySeconds[day] ?? 0],
+      )),
+      const SizedBox(height: 16),
+      box(LayoutBuilder(builder: (context, constraints) {
+        final space = constraints.maxWidth;
+        final font = MediaQuery.textScalerOf(context).scale(12);
+        final columns = space >= 52 * font
+            ? 4
+            : space >= 17 * font
+                ? 2
+                : 1;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 20,
+          children: [
+            for (final item in summary)
+              SizedBox(
+                width: (space - (columns - 1) * 12) / columns,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(tr(item.$2),
+                        style: TextStyle(
+                            fontSize: space < 260 ? 11 : 12,
+                            color: colors.onSurfaceVariant)),
+                    const SizedBox(height: 4),
+                    Text(tr(item.$1),
+                        style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            color: colors.primary)),
+                  ],
+                ),
+              ),
+          ],
+        );
+      })),
+      const SizedBox(height: 10),
+      Text(
+          usesEnglish
+              ? 'Weeks start Monday, Beijing time. Time on this device is counted on the session start date.'
+              : '本周从北京时间周一算起。用时仅统计本机记录，计入练习开始当天。',
+          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
     ]);
   }
+}
 
-  Widget _metric(String value, String label) => SizedBox(
-      width: 150,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr(value),
-            style: TextStyle(
-                fontSize: 24, fontWeight: FontWeight.bold, color: teal)),
-        Text(tr(label), style: const TextStyle(fontSize: 12))
-      ]));
-  void _chapter(
-      BuildContext context, List<Question> qs, LearningMetrics metrics) {
-    final wrong = metrics.activeMistakes(qs);
-    final learned =
-        qs.where((q) => store.learning.states[q.id]?.lastDay != null).toList();
-    showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        builder: (c) => SafeArea(
-            child: Padding(
-                padding: const EdgeInsets.all(22),
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      heading(qs.first.chapter, sub: tr(qs.first.subject)),
-                      Text(
-                          '已学 ${metrics.learned(qs)} / ${qs.length} · 错题 ${wrong.length} · 待复习 ${metrics.due(qs)}'),
-                      Text('最近学习：${metrics.lastDay(qs)}'),
-                      const SizedBox(height: 20),
-                      FilledButton(
-                          onPressed: () {
-                            Navigator.pop(c);
-                            onStart(PracticeRequest(
-                                wrong.isEmpty ? learned : wrong,
-                                review: true,
-                                label: '${qs.first.chapter} · 巩固'));
-                          },
-                          child: Text(wrong.isEmpty
-                              ? '复习已学题目'
-                              : '巩固 ${wrong.length} 道错题'))
-                    ]))));
+class _SevenDayChart extends StatefulWidget {
+  final List<String> days;
+  final List<int> counts, seconds;
+  const _SevenDayChart(
+      {required this.days, required this.counts, required this.seconds});
+
+  @override
+  State<_SevenDayChart> createState() => _SevenDayChartState();
+}
+
+class _SevenDayChartState extends State<_SevenDayChart> {
+  bool byTime = false;
+
+  String _label(int value) {
+    if (!byTime || value == 0) return '$value';
+    return value < 60 ? '<1' : '${value ~/ 60}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final values = byTime ? widget.seconds : widget.counts;
+    final maximum = values.fold<int>(0, max);
+    final colors = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            spacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(tr('近 7 天'),
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w700)),
+              Wrap(spacing: 6, children: [
+                for (final time in [false, true])
+                  ChoiceChip(
+                    key: ValueKey(time ? 'chart-time' : 'chart-questions'),
+                    label: Text(time
+                        ? (usesEnglish ? 'Minutes' : '分钟')
+                        : (usesEnglish ? 'Questions' : '题数')),
+                    selected: byTime == time,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => byTime = time),
+                  ),
+              ]),
+            ],
+          )),
+      const SizedBox(height: 18),
+      if (maximum == 0)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Center(
+              child: Text(
+            byTime
+                ? (usesEnglish
+                    ? 'No study time recorded on this device.'
+                    : '近 7 天本机暂无学习用时记录')
+                : tr('近 7 天还没有作答记录'),
+            style: TextStyle(color: colors.onSurfaceVariant),
+          )),
+        )
+      else
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < 7; i++)
+            Expanded(
+                child: Semantics(
+              label:
+                  '${widget.days[i]}${usesEnglish ? ', ' : '，'}${byTime ? tr('${values[i] ~/ 60}分${values[i] % 60}秒') : usesEnglish ? '${values[i]} questions' : '${values[i]} 题'}',
+              excludeSemantics: true,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(_label(values[i]),
+                        style: const TextStyle(fontWeight: FontWeight.w600))),
+                const SizedBox(height: 6),
+                Container(
+                  height: 100 * values[i] / maximum,
+                  width: 20,
+                  decoration: BoxDecoration(
+                    color: colors.primary.withAlpha(i == 6 ? 255 : 105),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      widget.days[i].substring(5),
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: i == 6
+                              ? colors.primary
+                              : colors.onSurfaceVariant),
+                    )),
+              ]),
+            )),
+        ]),
+    ]);
   }
 }

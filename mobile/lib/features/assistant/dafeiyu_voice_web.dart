@@ -2,28 +2,36 @@ import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
 class DafeiyuVoicePlayer {
-  final web.HTMLAudioElement _audio = web.HTMLAudioElement();
-  bool get available => true;
+  web.HTMLAudioElement? _audio;
+  bool _disposed = false;
+  bool get available => !_disposed;
 
   Future<bool> play(String asset) async {
+    if (_disposed) return false;
+    stop();
+    final audio = web.HTMLAudioElement();
+    _audio = audio;
     try {
-      _audio.pause();
-      _audio.src = Uri.base.resolve('assets/$asset').toString();
-      await _audio.play().toDart;
-      return true;
+      audio.src = Uri.base.resolve('assets/$asset').toString();
+      await audio.play().toDart;
+      return identical(_audio, audio);
     } catch (_) {
+      if (identical(_audio, audio)) stop();
       return false;
     }
   }
 
   void stop() {
-    _audio.pause();
-    _audio.currentTime = 0;
+    final audio = _audio;
+    if (audio == null) return;
+    _audio = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
   }
 
   void dispose() {
-    _audio.pause();
-    _audio.removeAttribute('src');
-    _audio.load();
+    _disposed = true;
+    stop();
   }
 }

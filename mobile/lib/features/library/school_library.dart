@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
+import '../../app/shared.dart' show store;
+
+final _examBody = RegExp(r'^/v1/school-exams/body/([a-f0-9]{64})\.json$');
 
 /// Document reading is deliberately separate from scored question practice.
 class SchoolDocument {
   final String id, title, section, subject, state, bodyAsset, sourceLabel;
   String text;
-  final bool hasText, continuousQuestions;
+  final bool hasText, continuousQuestions, locked;
   bool _bodyLoaded;
   Future<void>? _bodyLoading;
   final List<String> sourceFiles, schoolEvidence;
@@ -18,6 +21,7 @@ class SchoolDocument {
         section = data['section'] as String,
         subject = data['subject'] as String,
         state = data['state'] as String,
+        locked = data['locked'] == true,
         text = data['text'] as String? ?? '',
         bodyAsset = data['bodyAsset'] as String? ?? '',
         sourceLabel = data['sourceLabel'] as String? ?? '',
@@ -37,20 +41,26 @@ class SchoolDocument {
   bool get readable => hasText || text.trim().isNotEmpty;
   bool get bodyLoaded => _bodyLoaded;
   Future<void> loadBody({Future<String> Function(String)? reader}) {
+    if (locked) return Future<void>.error(StateError('vip_required'));
     if (_bodyLoaded) return Future<void>.value();
     return _bodyLoading ??= _readBody(reader);
   }
 
   Future<void> _readBody(Future<String> Function(String)? reader) async {
     try {
-      if (!RegExp(r'^assets/school_documents/[a-f0-9]{64}\.json$')
-          .hasMatch(bodyAsset)) {
-        throw const FormatException('Invalid reading asset');
+      final Map<String, dynamic> data;
+      if (_examBody.hasMatch(bodyAsset) && section == 'recalled') {
+        data = await store.request(bodyAsset);
+      } else {
+        if (!RegExp(r'^assets/school_documents/[a-f0-9]{64}\.json$')
+            .hasMatch(bodyAsset)) {
+          throw const FormatException('Invalid reading asset');
+        }
+        final raw = await (reader ??
+                (path) => rootBundle.loadString(path, cache: false))(bodyAsset)
+            .timeout(const Duration(seconds: 15));
+        data = jsonDecode(raw) as Map<String, dynamic>;
       }
-      final raw = await (reader ??
-              (path) => rootBundle.loadString(path, cache: false))(bodyAsset)
-          .timeout(const Duration(seconds: 15));
-      final data = jsonDecode(raw) as Map<String, dynamic>;
       if (data['id'] != id || data['text'] is! String) {
         throw const FormatException('Reading asset mismatch');
       }
@@ -175,12 +185,16 @@ class SchoolCollection {
 
   List<SchoolDocument> forSection(String section) =>
       documents.where((d) => d.section == section).toList();
+  List<String> get sections => [
+        'recalled',
+        if (materialBundles.isNotEmpty) 'materials',
+      ];
   String sectionTitle(String section) =>
       section == 'recalled' ? recalledTitle : '资料包';
   Future<void> loadBodies() => _bodyLoading ??= _readBodies();
   Future<void> _readBodies() async {
     try {
-      await loadSchoolBodies(documents);
+      await loadSchoolBodies(documents.where((d) => !d.locked).toList());
     } catch (_) {
       _bodyLoading = null;
       rethrow;
@@ -210,17 +224,21 @@ class SchoolLibrary {
                 SchoolCollection.fromJson(Map<String, dynamic>.from(s as Map)))
             .toList();
 
-  static Future<SchoolLibrary>? _loading;
-  static Future<SchoolLibrary> load() => _loading ??= _read();
-  static Future<SchoolLibrary> _read() async {
-    try {
-      final text = await rootBundle
-          .loadString('assets/school_library_index.json', cache: false)
-          .timeout(const Duration(seconds: 12));
-      return SchoolLibrary.fromJson(jsonDecode(text) as Map<String, dynamic>);
-    } catch (_) {
-      _loading = null;
-      rethrow;
+  // Do not share a VIP catalogue or previously opened papers between sessions.
+  static Future<SchoolLibrary> load() async {
+    final text = await rootBundle
+        .loadString('assets/school_library_index.json', cache: false)
+        .timeout(const Duration(seconds: 12));
+    final catalogue = jsonDecode(text) as Map<String, dynamic>;
+    final access = await store.request('/v1/school-exams/access');
+    final allowed = Set<String>.from(access['allowed'] as List);
+    for (final school in catalogue['schools'] as List) {
+      for (final doc in school['documents'] as List) {
+        if (doc['section'] != 'recalled' || doc['hasText'] != true) continue;
+        final hash = _examBody.firstMatch(doc['bodyAsset'] as String)?.group(1);
+        doc['locked'] = hash == null || !allowed.contains(hash);
+      }
     }
+    return SchoolLibrary.fromJson(catalogue);
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../../models.dart';
 import '../../app/shared.dart';
@@ -10,6 +11,9 @@ import 'exam_year_catalog.dart';
 import 'exam_year_page.dart';
 import 'material_collection_page.dart';
 import 'school_library_page.dart';
+import 'lecture_shelf.dart';
+import 'lecture_link_stub.dart'
+    if (dart.library.js_interop) 'lecture_link_web.dart';
 
 class LibraryPage extends StatefulWidget {
   final StartPractice onStart;
@@ -57,14 +61,15 @@ class LibraryPageState extends State<LibraryPage> {
       chapter = null;
       previousMode = store.mode;
     }
-    final catalog = store.catalog;
-    final metrics = LearningMetrics(store.learning, store.questions);
     if (choosingTrack) {
       return PageBody(children: [
         heading(tr('题库'), sub: tr('选择学习方向')),
         for (final mode in ['考研', '本科期末', '执医']) _trackCard(mode),
+        if (kIsWeb) const LectureShelf(onOpen: openLecture),
       ]);
     }
+    final catalog = store.catalog;
+    final metrics = LearningMetrics(store.learning, store.questions);
     if (subject == null) {
       final available = catalog.subjects.where(catalog.available).toList();
       final building = catalog.subjects
@@ -152,6 +157,8 @@ class LibraryPageState extends State<LibraryPage> {
           ]);
     }
     final qs = catalog.material(subject!);
+    final selectedQuestions =
+        chapter == null ? qs : qs.where((q) => q.chapter == chapter).toList();
     final chapters =
         QuestionCatalog.sortedChapters(qs.map((q) => q.chapter).toSet());
     return PageBody(
@@ -166,9 +173,9 @@ class LibraryPageState extends State<LibraryPage> {
                     icon: const Icon(Icons.arrow_back),
                     label: Text(tr(chapter == null ? '全部学科' : '章节目录'))),
                 TextButton.icon(
-                    onPressed: () => _chooseMode(chapter == null
-                        ? qs
-                        : qs.where((q) => q.chapter == chapter).toList()),
+                    onPressed: selectedQuestions.isEmpty
+                        ? null
+                        : () => _chooseMode(selectedQuestions),
                     icon: const Icon(Icons.play_arrow),
                     label: Text(tr('开始练习')))
               ]),
@@ -176,24 +183,25 @@ class LibraryPageState extends State<LibraryPage> {
               sub: chapter == null ? metrics.masteryDetail(qs) : tr(subject!)),
           _searchEntry(),
           const SizedBox(height: 12),
-          if (chapter == null)
+          if (selectedQuestions.isEmpty)
+            Text(tr('当前目录暂无题目，请返回选择其他章节。'))
+          else if (chapter == null)
             for (final name in chapters)
               _chapter(
                   name, qs.where((q) => q.chapter == name).toList(), metrics)
           else ...[
-            _actions(qs.where((q) => q.chapter == chapter).toList()),
+            _actions(selectedQuestions),
             const SizedBox(height: 14),
-            for (final q in qs.where((q) => q.chapter == chapter).take(shown))
+            for (final q in selectedQuestions.take(shown))
               studyCard(
                   child: ListTile(
                       title: Text(q.stem,
                           maxLines: 2, overflow: TextOverflow.ellipsis),
                       subtitle: Text(q.type),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _preview(
-                          qs.where((item) => item.chapter == chapter).toList(),
+                      onTap: () => _preview(selectedQuestions,
                           initialQuestionId: q.id))),
-            if (qs.where((q) => q.chapter == chapter).length > shown)
+            if (selectedQuestions.length > shown)
               TextButton(
                   onPressed: () => setState(() => shown += 20),
                   child: Text('再显示 20 题')),

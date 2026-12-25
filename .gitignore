@@ -23,3 +23,13 @@ mobile/ios/Flutter/ephemeral/
 mobile/ios/**/xcuserdata/
 *.backup
 =
+backend/lecture_private/
+backend/school_private/
+backend/teeth_private/
+backend/question-bank-submissions/
+**/reset-mail.json
+.env.*
+*.pem
+*.p12
+*.sqlite
+*.sqlite-*

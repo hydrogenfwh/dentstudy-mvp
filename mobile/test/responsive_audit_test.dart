@@ -213,4 +213,37 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await journal.close();
   });
+
+  testWidgets(
+      'rotating iPad and resizing a split window keeps a selected answer',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1024, 1366);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final journal = await _openDeepPractice(tester);
+    final pick = find.text('第二项的内容');
+    await tester.scrollUntilVisible(pick.hitTestable(), 180);
+    await tester.tap(pick);
+    await tester.pumpAndSettle();
+    for (final size in [const Size(1366, 1024), const Size(375, 1024)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(pick.hitTestable(), 180);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_box_outlined), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    final submit = find.text('确认作答 · 查看解析');
+    await tester.scrollUntilVisible(submit.hitTestable(), 200);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    final next = find.text('标记做错并继续');
+    await tester.scrollUntilVisible(next.hitTestable(), 200);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(journal.store.learning.attempts.single['correct'], isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await journal.close();
+  });
 }

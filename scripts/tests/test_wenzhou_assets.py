@@ -1,7 +1,7 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import re
 import sys
 import tempfile
 import unittest
@@ -64,46 +64,44 @@ class WenzhouAssetsTests(unittest.TestCase):
         payload = json.loads((SCRIPTS.parent / 'mobile/assets/school_library.json').read_text())
         school = next(s for s in payload['schools'] if s['id'] == assets.SCHOOL_ID)
         report = json.loads((SCRIPTS.parent / 'question-bank/考研/温州医科大学/整理报告.json').read_text())
-        items = [q for d in school['documents'] for q in d.get('recalledItems', [])]
-        self.assertEqual(len(items), report['recalledItems'])
-        self.assertEqual(len({q['id'] for q in items}), len(items))
-        self.assertEqual(report['yearAssignedItems'] + report['uncertainYearItems'], len(items))
+        papers = [d for d in school['documents'] if d['section'] == 'recalled']
+        lectures = [d for d in school['documents'] if d['section'] == 'materials']
+        self.assertEqual(len(papers), 29)
+        self.assertEqual(len(lectures), 22)
         self.assertEqual(len(school['materialBundles']), 10)
-        self.assertEqual(sum(d['sourceLabel'] == '人卫讲义' for d in school['documents']), 22)
-        self.assertEqual(sum(d['sourceLabel'] == '真题' for d in school['documents']), 33)
-        paired = [q for q in items if q.get('answer')]
-        self.assertEqual(len(paired), report['pairedAnswerItems'])
-        self.assertGreater(len(paired), 200)
-        for q in paired:
-            self.assertTrue(q['answerSourcePages'])
-            self.assertTrue(q['answerEntryId'])
-            self.assertIn(q['answerMatch'], ['exact_heading', 'reviewed_heading'])
-            self.assertTrue(all(6 <= p <= 266 for p in q['answerSourcePages']))
+        bundled = [doc_id for b in school['materialBundles']
+                   for g in b['groups'] for doc_id in g['documentIds']]
+        self.assertCountEqual(bundled, [d['id'] for d in lectures])
+        self.assertEqual(len(set(bundled)), len(lectures))
+        # The original 22 lecture transcriptions must survive the paper replacement intact.
+        content = sorted((d['id'], d['text']) for d in lectures)
+        digest = hashlib.sha256(json.dumps(content, ensure_ascii=False, separators=(',', ':')).encode())
+        self.assertEqual(digest.hexdigest(),
+                         '550435d0590d00783fe522b6a36715d56cd3f06ab8ab6f3f96d0a8d6ab448f91')
         for d in school['documents']:
-            lecture = d.get('materialGroup') in ('terms', 'qa')
+            lecture = d['section'] == 'materials'
             source = '人卫讲义' if lecture else '真题'
             self.assertTrue(d['sourceAnswersReviewed'])
             self.assertEqual(d['state'], 'source_answers' if lecture else 'verified_paper')
             self.assertEqual(d['questionIds'], [])
-            self.assertFalse(d['yearVerified'])
-            self.assertTrue(d['sourceVerified'])
-            self.assertEqual(d['sourceVerification'], 'owner_confirmed')
-            self.assertTrue(all(4 <= p <= 266 for p in d['sourcePages']))
             self.assertEqual(d['sourceFiles'], [source])
             self.assertEqual(d['sourceLabel'], source)
+            self.assertNotIn('recalledItems', d)
             if lecture:
+                self.assertTrue(d['id'].startswith('WZ-M-'))
+                self.assertIn(d['materialGroup'], ('terms', 'qa'))
+                self.assertFalse(d['yearVerified'])
+                self.assertTrue(d['sourceVerified'])
+                self.assertEqual(d['sourceVerification'], 'owner_confirmed')
+                self.assertTrue(all(4 <= p <= 266 for p in d['sourcePages']))
                 self.assertTrue(d['text'].startswith('来源：人卫讲义。'))
-                self.assertFalse(d.get('recalledItems'))
-            if d.get('recalledItems'):
-                blocks = d['text'].split('\n\n')
-                self.assertEqual(len(blocks), len(d['recalledItems']))
-                self.assertTrue(all('\n' not in block for block in blocks))
-            for q in d.get('recalledItems', []):
-                if d['section'] == 'recalled':
-                    self.assertEqual(d['claimedYears'], [q['year']])
-                    self.assertIn(str(q['year']), q['yearEvidence'])
-                else:
-                    self.assertIsNone(q['year'])
+            else:
+                self.assertTrue(d['id'].startswith('WZ-Y-'))
+                self.assertTrue(d['hasText'] and d['locked'] and d['continuousQuestions'])
+                self.assertNotIn('text', d)
+                self.assertEqual(len(d['claimedYears']), 1)
+                self.assertIn(d['claimedYears'][0], report['years'])
+                self.assertIn(str(d['claimedYears'][0]), d['title'])
         encoded = json.dumps(school, ensure_ascii=False)
         self.assertIsNone(assets.CONTACT.search(encoded))
         self.assertNotIn('/Users/', encoded)

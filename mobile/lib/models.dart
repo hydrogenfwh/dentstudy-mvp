@@ -36,6 +36,24 @@ class Question {
       (data['chapterByMode'] as Map?)?[mode] as String? ?? chapter;
   String get type => data['type'];
   String? get answer => data['answer'];
+  static const maxWrittenAnswerLength = 20000;
+  bool acceptsAnswer(String? value) {
+    if (value == null || value.trim().isEmpty) return false;
+    if (answer == null) return value.runes.length <= maxWrittenAnswerLength;
+    return restoreAnswer(value) == value;
+  }
+
+  /// Unsubmitted cached choices may predate the current set of options.
+  /// Keep free text intact so the learner can edit an overlong draft.
+  String? restoreAnswer(String? value) {
+    if (value == null || answer == null) return value;
+    final keys = data['options'] as Map;
+    if (!isMultipleChoice) return keys.containsKey(value) ? value : null;
+    final selected = value.split('').toSet();
+    if (selected.isEmpty || !selected.every(keys.containsKey)) return null;
+    return (selected.toList()..sort()).join();
+  }
+
   bool get isMultipleChoice => type == '多选题';
   bool hasChoice(String? selection, String key) =>
       isMultipleChoice ? (selection ?? '').contains(key) : selection == key;
@@ -67,6 +85,7 @@ class LearningState {
   final Map<String, Progress> states = {};
   final List<Map<String, dynamic>> attempts = [];
   LearningState(List<Map<String, dynamic>> events, List<Question> bank) {
+    if (events.isEmpty) return;
     final questions = {for (final q in bank) q.id: q};
     final sorted = [...events]..sort((a, b) {
         final c = DateTime.parse(a['at']).compareTo(DateTime.parse(b['at']));
@@ -128,6 +147,7 @@ class LearningState {
     }
   }
   List<Question> due(List<Question> bank, DateTime now) {
+    if (states.isEmpty) return [];
     final day = dayOf(now);
     return bank
         .where((q) =>

@@ -7,11 +7,13 @@ import 'question_tools.dart';
 class PracticeScrollView extends StatelessWidget {
   final Object page;
   final List<Widget> children;
+  final bool revealResult;
 
   const PracticeScrollView({
     super.key,
     required this.page,
     required this.children,
+    this.revealResult = false,
   });
 
   @override
@@ -21,16 +23,49 @@ class PracticeScrollView extends StatelessWidget {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
-            child: ListView(
-              key: ValueKey(page),
-              primary: false,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              children: children,
-            ),
+            child: !revealResult
+                ? ListView(
+                    key: ValueKey(page),
+                    primary: false,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    children: children,
+                  )
+                : _revealedScroll(),
           ),
         ),
       );
+
+  // Start at the feedback when an answer is revealed. The complete stem and
+  // choices stay immediately above it, including on a narrow, zoomed screen.
+  Widget _revealedScroll() {
+    final split =
+        children.indexWhere((widget) => widget is PracticeExplanation);
+    const result = ValueKey('practice-result');
+    return CustomScrollView(
+      key: ValueKey((page, result)),
+      center: result,
+      primary: false,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children.sublist(0, split),
+            ),
+          ),
+        ),
+        SliverPadding(
+          key: result,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          sliver: SliverList.list(children: children.sublist(split)),
+        ),
+      ],
+    );
+  }
 }
 
 class PracticeProgress extends StatelessWidget {

@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; object-src 'none'">
+<title>3D 恒牙形态观察室 · 齿间 DentStudy</title>
+<meta name="description" content="旋转观察 36 与可见结构标注，切换五个视角和分层。齿间 VIP 可观察全部六颗恒牙。">
+<link rel="icon" href="/favicon.png">
+<style>
+:root{--mint:#8ce6cd;--pale:#e6f1f2;--faint:#91adba;--ink:#07171f;--panel:#0f2530;--line:#29444f;--soft:#152f3b;--ghost:#b4cbd3;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 clamp(15px,4vw,56px) 42px;max-width:1312px;color:var(--pale);background:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{border:0;background:none;cursor:pointer;color:inherit;padding:0;font:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+a{color:var(--mint);text-underline-offset:4px}
+button:focus-visible,summary:focus-visible,canvas:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+svg{display:block;width:1.3em;height:1.3em;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
+header,.row,.brand,.group,.align,.tools,#status,#hint,.specimen,.expand,.reset{display:flex;align-items:center}
+header,.row,.group{justify-content:space-between}
+header{padding:24px 0 21px}
+h1,h2,h3,p{margin:0}
+h1{font-size:21px;letter-spacing:.05em;font-weight:620}
+.brand{gap:11px}
+.brand svg{color:var(--mint);width:31px;height:34px}
+header small{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--faint)}
+header small:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--mint)}
+nav{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:0 0 18px}
+nav button{display:flex;justify-content:center;gap:9px;align-items:center;background:#0e2631;border-radius:11px;border:1px solid var(--line);min-height:52px;padding:8px 0;color:#c1d7de}
+nav b,.num,output{font-variant-numeric:tabular-nums}
+nav b{font-size:18px;color:#d5e9ee;font-weight:600;line-height:1.2}
+nav span{font-size:13px;white-space:nowrap}
+nav [aria-pressed=true],#faces [aria-pressed=true]{background:#153e41;border-color:#65c7b4;color:var(--mint)}
+nav [aria-pressed=true] b{color:var(--mint)}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,29vw,362px);border:1px solid var(--line);background:var(--panel);border-radius:20px;overflow:hidden}
+#studio{min-width:0;display:flex;flex-direction:column;background:#0a202c;isolation:isolate}
+#stage{position:relative;flex:1;min-height:clamp(438px,57svh,660px);background:radial-gradient(ellipse 61% 74% at 50% 46%,#214657 0,#132f3e 53%,#0c222e 100%);overflow:hidden}
+#stage:before,#stage:after{position:absolute;content:"";top:calc(50% - 72px);height:145px;width:8px;left:18px;background:repeating-linear-gradient(#88b0bf77 0 1px,transparent 1px 12px);opacity:.56;pointer-events:none}
+#stage:after{left:auto;right:18px}
+canvas{position:absolute;width:100%;height:100%;top:0;left:0;touch-action:none;cursor:grab;outline:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+canvas.drag{cursor:grabbing}
+.specimen{align-items:flex-start;position:absolute;left:22px;top:22px;gap:10px;pointer-events:none}
+.num{font-size:15px;line-height:1.75;color:var(--mint);font-weight:600}
+h2{font-size:19px;font-weight:610;line-height:1.4}
+#status{margin-top:5px;font-size:13px;color:#abc6d1;gap:6px}
+#status strong{font-weight:520;color:var(--mint)}
+.tools{position:absolute;right:18px;top:18px;gap:8px}
+.reset,.expand{height:37px;background:#0d202ac7;border-radius:10px;color:#d8e9ed;border:1px solid #395460;gap:6px;font-size:13px;padding:0 12px;justify-content:center}
+.expand{padding:0;width:37px}
+#hint{position:absolute;bottom:13px;left:50%;transform:translateX(-50%);white-space:nowrap;gap:8px;pointer-events:none;font-size:13px;color:#b5ced6}
+#hint svg{color:var(--mint);font-size:14px}
+#loading{pointer-events:none;display:grid;place-items:center;position:absolute;inset:0;padding:50px;text-align:center;color:var(--ghost)}
+#faces{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:14px 18px 17px;border-top:1px solid #274350}
+#faces button{display:flex;justify-content:center;align-items:center;min-height:43px;border-radius:10px;border:1px solid #35525f;color:#d0e1e6;background:#142f3b;font-weight:510;white-space:nowrap}
+#faces sup{font-size:10px;color:#f3ca96;align-self:center;margin-top:-9px}
+.occ{display:inline-block;width:1em;height:1em;line-height:1;position:relative;color:transparent;vertical-align:-.1em}
+.occ svg{position:absolute;inset:0;height:1em;width:1em;stroke-width:1.8;color:var(--ghost)}
+#faceName .occ svg{color:var(--mint)}
+#cap .occ svg{color:#fff}
+#faces button .occ svg{color:#d0e1e6}
+#faces button[aria-pressed=true] .occ svg{color:var(--mint)}
+aside{min-width:0;padding:0 clamp(18px,2vw,28px);border-left:1px solid var(--line)}
+aside section{padding:21px 0;border-bottom:1px solid var(--line)}
+aside section:last-child{border:0}
+h3{font-size:16px;font-weight:600;display:flex;gap:9px;align-items:center}
+h3 svg{color:var(--mint);font-size:15px}
+#layers{display:grid;grid-template-columns:1fr 1.12fr 1.3fr;background:#071c26;border:1px solid #29404c;padding:4px;border-radius:11px;margin-top:13px;gap:2px}
+#layers button{font-size:14px;color:var(--ghost);border-radius:7px;min-height:36px}
+#layers button[aria-pressed=true]{background:var(--mint);color:#092a2a;font-weight:600}
+#sectionFront{font-size:13px;color:var(--mint);margin-top:8px;text-decoration:underline;text-underline-offset:4px}
+.legend{display:grid;grid-template-columns:1fr 1.35fr;gap:6px 3px;margin-top:14px;font-size:13px;color:var(--ghost)}
+.legend span{display:flex;align-items:center;gap:7px;white-space:nowrap}
+i{display:inline-block;width:9px;height:9px;border-radius:50%}
+#angles label{display:grid;grid-template-columns:auto 1fr 43px;gap:12px;align-items:center;color:var(--ghost);font-size:14px;margin-top:10px}
+input[type=range]{margin:0;width:100%;height:30px;min-width:0;cursor:pointer;appearance:none;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(90deg,#6cc9b7 var(--val,50%),#2e4b57 var(--val,50%));border-radius:3px}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;border-radius:50%;margin-top:-5.5px;background:var(--mint);box-shadow:0 0 0 3px #1d464b}
+input[type=range]::-moz-range-track{height:4px;background:#2e4b57}
+input[type=range]::-moz-range-thumb{background:var(--mint);border:none}
+output{text-align:right;color:var(--mint);font-size:14px}
+#note{font-size:14px;margin-top:10px;color:#c3d6dd;line-height:1.8}
+#orientation{font-size:13px;color:#e9c79d;margin-top:9px}
+#photos{margin:25px 0}
+.row>span{font-size:13px;color:var(--faint)}
+#gallery{display:grid;grid-template-columns:1.55fr repeat(5,minmax(0,1fr));gap:11px;margin-top:13px}
+#gallery button{display:flex;flex-direction:column;align-items:center;justify-content:space-between;color:var(--ghost);background:#102936;border-radius:12px;overflow:hidden;padding-bottom:9px;border:1px solid #233e4b;cursor:zoom-in;font-size:13px}
+#gallery img{width:100%;height:clamp(95px,11vw,141px);object-fit:contain;margin-bottom:4px}
+img.half-turn{transform:rotate(180deg)}
+#gallery button:first-child{color:var(--mint)}
+details{border-top:1px solid #29434e;padding:14px 0;color:#a9c1ca;font-size:14px;line-height:1.85}
+summary{cursor:pointer;font-size:15px;color:#d6e7ec}
+details p{margin:8px 0}
+dialog{background:transparent;max-width:98vw;color:#fff;text-align:center;padding:0;border:0}
+dialog::backdrop{background:#030f17f0}
+dialog img{max-width:96vw;max-height:81svh;object-fit:contain;display:block;margin:auto;border-radius:12px;cursor:zoom-out}
+dialog button{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:12px 0;color:var(--mint);min-height:38px}
+body.full{overflow:hidden}
+body.full #studio{position:fixed;inset:0;z-index:5;padding-bottom:env(safe-area-inset-bottom)}
+body.full #stage{min-height:0}
+body.full #faces{width:min(100%,800px);margin:auto}
+@media (hover:hover){
+ button:not([aria-pressed=true]):hover,#gallery button:hover{background-color:#204350;border-color:#57818b;color:#f0fbff}
+}
+@media(max-width:1070px){nav button{flex-direction:column;gap:3px}nav span{font-size:12px}}
+@media(max-width:860px){
+ main{display:block}nav{gap:6px}aside{display:grid;grid-template-columns:1fr 1fr;border:0;border-top:1px solid var(--line);gap:0 28px}#notes{grid-column:1/-1}#stage{min-height:0;height:clamp(385px,52svh,580px);flex:auto}#gallery{grid-template-columns:repeat(3,1fr)}#gallery img{height:18vw}header{padding:17px 0}
+}
+@media(max-width:650px){
+ body{padding:0 12px 25px}header{padding:13px 1px}.brand{gap:7px}.brand svg{height:26px;width:25px}h1{font-size:17px}header small{font-size:11px;gap:6px}nav{gap:5px;margin-bottom:12px}nav button{min-height:40px;border-radius:9px;padding:6px 0}nav b{font-size:16px}nav span{display:none}
+ main{border-radius:15px}#stage{height:clamp(340px,48svh,478px)}
+ .specimen{top:13px;left:13px;gap:6px}h2{font-size:16px}.num{font-size:13px}#status{font-size:12px;margin-top:3px}.tools{top:10px;right:10px;gap:6px}.reset,.expand{min-height:35px;height:35px;width:35px;padding:0}#reset span{display:none}#hint{font-size:12px;bottom:10px}
+ #stage:before{left:10px}#stage:after{right:10px}#stage:before,#stage:after{width:5px}
+ #faces{gap:5px;padding:10px}#faces button{font-size:14px;min-height:42px;border-radius:8px}
+ aside{display:block;padding:0 15px}aside section{padding:15px 0}h3{font-size:15px}#layers{margin-top:9px}#layers button{font-size:14px;min-height:38px}.legend{margin-top:11px}.row>span{font-size:12px}#photos{margin:20px 0}#gallery{gap:7px}#gallery img{height:27vw}#gallery button{font-size:12px;padding-bottom:6px}
+}
+@media(max-width:360px){body{padding:0 8px 24px}header small{font-size:10px}#faces{gap:4px;padding:8px 6px}#faces button{font-size:13px}#layers button{font-size:13px}.legend{font-size:12px}}
+@media(max-height:490px) and (orientation:landscape){body.full #faces{padding:5px 12px}body.full #hint{display:none}body.full #faces button{min-height:35px}}
+#home{display:inline-flex;justify-content:center;align-items:center;gap:6px;text-decoration:none;color:var(--mint);border:1px solid #346062;border-radius:11px;background:#103136;font-size:14px;min-height:40px;padding:6px 13px}
+#home:hover,#home:focus-visible{background:#19434a}
+#home svg{width:17px;height:17px}
+#loading.busy::before{content:"";width:25px;height:25px;border-radius:50%;border:2px solid #4d797e;border-top-color:var(--mint);animation:wait 1s linear infinite}
+#loading{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}
+#loading[hidden]{display:none}
+#loading button{pointer-events:auto;min-height:44px;padding:6px 22px;color:var(--mint);background:#12373c;border:1px solid #558780;border-radius:10px}
+@keyframes wait{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#loading.busy::before{animation:none}}
+@media(max-width:500px){header{padding:9px 1px}#home{font-size:13px;padding:6px 10px;gap:4px}}
+@media(max-width:360px){#home{padding:5px 8px}h1{font-size:16px}}
+#again{pointer-events:auto;border:1px solid #52998a;padding:4px 12px;border-radius:7px;color:var(--mint)}
+#hint:has(#again:not([hidden])){bottom:6px}
+#stage:before,#stage:after{display:none}
+#leaders,#bearing{position:absolute;pointer-events:none;user-select:none;-webkit-user-select:none}
+#leaders{inset:0;width:100%;height:100%;stroke:none;overflow:hidden}
+#leaders text{fill:#f0f6f7;font-weight:510;stroke:none}
+#leaders .dir{fill:#98c7ca;font-weight:500}
+#bearing{top:24px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;font-size:15px;color:var(--mint);font-weight:600;white-space:nowrap}
+#bearing b{display:flex;align-items:center;font-weight:600}
+#bearing>span:last-child{color:#b0cbd5;font:500 13px/1.4 system-ui}
+#bearing .occ svg{color:var(--mint)}
+#annotate{width:auto;padding:0 11px}
+#annotate[aria-pressed=true]{color:var(--mint);border-color:#579e95;background:#133f41}
+#faces button{flex-direction:column;line-height:1.3;gap:3px;padding:7px 0 6px}
+#faces small{font-size:12px;letter-spacing:.015em;opacity:.84;font-weight:400}
+#faces button>span{display:flex;align-items:center}
+nav button.locked{position:relative;color:#90abba}
+nav button.locked b{color:#abc4cf}
+nav button.locked:after{content:'';display:inline-block;width:12px;height:14px;flex-shrink:0;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 16' fill='none' stroke='%23d6bb82' stroke-width='1.5'%3E%3Crect x='1.8' y='6.8' width='10.4' height='8' rx='2'/%3E%3Cpath d='M4 7V4a3 3 0 0 1 6 0v3M7 10v1.8'/%3E%3C/svg%3E")}
+#access{display:flex;align-items:center;justify-content:space-between;gap:10px;line-height:1.45;color:#b5cad3;margin:-10px 1px 9px;font-size:13px}
+#access button{flex:none;min-height:32px;color:var(--mint);font-size:inherit}
+#access strong{color:#e6ca96;font-weight:550}
+#access.vip strong{color:var(--mint)}
+@media (max-width:1100px){
+ nav button.locked:after{position:absolute;right:9px;top:9px;width:10px;height:12px}
+}
+@media (max-width:860px){
+ #access{margin:-10px 0 6px}
+}
+@media (max-width:650px){
+ #access{font-size:12px;margin:-6px 1px 5px;gap:4px}
+ nav button.locked{flex-direction:row;gap:4px}
+ nav button.locked:after{position:static;width:9px;height:11px}
+ #faces small{font-size:10px}
+ #annotate{padding:0 8px}
+ #stage{height:clamp(396px,51svh,526px)}
+}
+@media (max-width:360px){
+ .specimen{left:9px;gap:4px}h2{font-size:15px}
+ .tools{right:7px;gap:4px}
+ #annotate{padding:0 6px}
+ #annotate svg{display:none}
+ #faces small{letter-spacing:0}
+}
+#studio{container-type:inline-size}
+@container(max-width:625px){
+ #bearing{top:62px;font-size:14px}
+ #bearing>span:last-child{font-size:12px}
+ .specimen{left:12px;top:12px;gap:6px}
+ .tools{right:10px;top:10px;gap:5px}
+ #reset span{display:none}#reset{width:35px;padding:0}
+}
+@container(min-width:626px) and (max-width:750px){
+ #reset span{display:none}#reset{width:37px;padding:0}
+}
+@media(max-height:490px) and (orientation:landscape){
+ body.full #bearing{top:12px}body.full .specimen{top:9px}body.full .tools{top:8px}
+}
+
+</style>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<symbol id="tooth" viewBox="0 0 32 36"><path d="M15.8 4.6C10.2 2 5.7.7 3.1 6.3.4 12 6 16.3 6.4 20.1 7.1 28 9.1 33 11 33c3.2 0 .7-12.8 5-12.8S17.8 33 21 33c2 0 3.9-5 4.6-12.9.3-3.4 6-8.2 3.3-13.8-2.2-4.7-6.7-4.4-10.5-2.9L16 4.5c2.2 1 3.3 1.9 5.9 1.9"/><path d="M7 11q0-2.8 2.6-3.5"/></symbol>
+<symbol id="occlusal" viewBox="0 0 24 24"><path d="M1 3h9M3 6l-1.6 5H10M7.7 3v17q0 2-3.2 1.3M7.6 11.4Q5 16.3.9 19M10 10q3.4-2.8 6.1-8.3 3.1 5.6 7 8M12.8 10.3h7.5M12.1 22v-7.6h9V22M12.1 20.9h9"/></symbol>
+</defs></svg>
+<header><div class="brand"><svg aria-hidden="true"><use href="#tooth"/></svg><h1>恒牙形态观察室</h1></div><a id="home" href="/" aria-label="返回齿间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回齿间</a></header>
+<nav aria-label="按牙位选择标本"></nav>
+<div id="access"><span id="permission" role="status"></span><button id="recheck">刷新权限</button></div>
+<main>
+<div id="studio">
+ <div id="stage">
+  <canvas id="viewer" tabindex="0" aria-label="三维牙齿，拖动或使用方向键转动，按 Home 复位"></canvas>
+  <svg id="leaders" role="img" aria-label="可见结构标注"></svg>
+  <div id="bearing" hidden></div>
+  <div class="specimen"><span class="num"></span><div><h2></h2><div id="status"><span id="layerName"></span> · <strong id="faceName"></strong></div></div></div>
+  <div class="tools">
+   <button class="reset" id="annotate" aria-label="结构标注" aria-pressed="true" title="显示或隐藏结构标注"><svg viewBox="0 0 24 24"><circle cx="5" cy="16" r="2.5"/><path d="m7 14 6-6h8m-6 4h6"/></svg>标注</button>
+   <button id="reset" class="reset" title="复位" aria-label="复位"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg><span>复位</span></button>
+   <button id="expand" class="expand" title="放大观察" aria-label="放大观察" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+  </div>
+  <div id="hint"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg><span id="gesture">左右拖动旋转，上下拖动翻看</span><button hidden id="again">重试</button></div>
+  <div id="loading" role="status">正在读取三维标本…</div>
+ </div>
+ <div id="faces" role="group" aria-label="五个观察方向"></div>
+</div>
+<aside>
+ <section>
+  <h3><svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>模型分层</h3>
+  <div id="layers" role="group" aria-label="模型分层"><button data-mode="0">整牙</button><button data-mode="1">纵向开窗</button><button data-mode="2">髓腔与根管</button></div>
+  <button id="sectionFront" hidden>正对开窗观察</button>
+  <div class="legend"><span><i style="background:#fff6e5"></i>牙釉质</span><span><i style="background:#eeb671"></i>牙本质</span><span><i style="background:#b88058"></i>牙骨质（估算）</span><span><i style="background:#ef5d58"></i>髓腔与根管铸型</span></div>
+ </section>
+ <section id="angles">
+  <h3><svg viewBox="0 0 24 24"><path d="M4 8a9 9 0 0 1 16 0l1 2m0-6v6h-6M3 14l1 2a9 9 0 0 0 16 0M3 20v-6h6"/></svg>旋转角度</h3>
+  <label for="yaw">水平<input id="yaw" type="range" min="-180" max="180" value="0" step="1"><output for="yaw"></output></label>
+  <label for="pitch">垂直<input id="pitch" type="range" min="-90" max="90" value="0" step="1"><output for="pitch"></output></label>
+ </section>
+ <section id="notes">
+  <h3><svg viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3.5"/></svg>观察重点</h3>
+  <p id="note"></p><p id="orientation"></p>
+ </section>
+</aside>
+</main>
+<section id="photos"><div class="row"><h3>原图对照</h3><span>点击图片放大</span></div><div id="gallery"></div></section>
+
+<details><summary>标本、方向与精度说明</summary>
+<p>上颌牙默认牙根朝上、牙冠朝下，下颌牙默认牙冠朝上、牙根朝下。水平 0° 对应唇面或颊面。上颌牙垂直 −90°、下颌牙垂直 +90° 时，均从牙冠向根尖观察。切牙显示切缘观。点一下模型后，可用键盘方向键微调，Home 键复位。放大后按 Esc 返回。</p>
+<p>标注随模型转动，停稳后只显示当前可见的重点。可点「标注」隐藏提示，自测后再打开。五个视角按冠根形态定向，扫描未附标定坐标。原 16 依颊根和牙尖形态按 26 展示。36 按左下第一磨牙的教学方位展示。近中根及其根管经过重建，不能当作原始扫描。对照图沿用相同侧别，部分与模型视角略有差异。旋转时自动取景，各图大小不可直接比较。</p>
+<p>微 CT 分层表面经重采样、补隙、平滑与减面。牙骨质从根表向内估算，向根尖分段增厚。红色表示牙髓所占空间，未重建神经血管。为便于观察，开窗仅切去部分硬组织，保留完整髓腔铸型。细管可能断续，局部可见分层孔隙或扫描台阶，不能据此诊断。模型未做尺寸标定或临床验证。</p>
+
+</details>
+<dialog aria-label="原图放大"><img id="photo" alt=""><p id="cap"></p><button>关闭原图</button></dialog>
+<script>
+const home=document.getElementById('home');
+if(location.hash==='#study'){
+ const launched=!!window.opener;
+ window.opener=null;
+ if(launched)home.addEventListener('click',e=>{
+  if(e.button!==0||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey)return;
+  e.preventDefault();window.close();
+  setTimeout(()=>location.replace('/'),100);
+ });
+}
+const data={16:['左上第一磨牙','斜嵴连接近中舌尖和远中颊尖。切换至咬合面，观察斜嵴两侧的近中窝与远中窝。此标本近中舌尖的腭侧未见清晰独立的卡氏尖。'],21:['左上中切牙','从切缘看唇舌侧轮廓，再从侧方看牙冠收向牙颈的曲线。'],22:['左上侧切牙','与 21 对比切角和冠的外形。红色铸型有一段极细，局部显示断续。'],35:['左下第二前磨牙','从咬合面比较牙尖，再看髓角的位置。原始 DXF 网格较粗，根面可见台阶。'],44:['右下第一前磨牙','切换相对面观察根面凹陷，再与髓腔铸型的分支对照。细小分支有断续。'],36:['左下第一磨牙','点「咬合面」看五个牙尖。上排从左到右是远中尖、远中颊尖、近中颊尖，下排是远中舌尖、近中舌尖。点「复位」回到舌侧看舌沟。']}
+// Restore original mesh topology and vertex normals, one specimen at a time.
+const tissues=[[.982,.947,.865],[.955,.686,.374],[.78,.562,.383],[.945,.253,.253]];
+const groups=[[0,1,2,3],[4,5,6,3],[3]];
+const modelURLs={"16":"models/16.1050137a08d3.bin","21":"models/21.4939d378acb1.bin","22":"models/22.b262cc02f9c7.bin","35":"models/35.4dd6519a81a6.bin","44":"models/44.19711fc20aa6.bin","36":"models/36.38d85ea2f5df.bin"};
+const previews={"16":"preview/16.68946833e1c1.bin","21":"preview/21.03f6b42a5a7b.bin","22":"preview/22.f5948d7e859f.bin","35":"preview/35.fc4bd02f0524.bin","44":"preview/44.f87a5966ebaf.bin","36":"preview/36.3c74683f209f.bin"};
+const recent=new Map();
+let pending;
+async function unpack(id,signal,low=false){
+ if(!allowed(id))throw Error('需齿间 VIP');
+ if(recent.has(id))return recent.get(id);
+ const response=await fetch(asset(id,low?previews[id]:modelURLs[id]),{
+  signal,priority:'high',credentials:'same-origin',cache:id===free?'force-cache':'no-store',
+  mode:'same-origin',redirect:'error',headers:id===free?{}:{'X-DentStudy-User':account}
+ });
+ if(!signal.aborted&&id!==free&&(response.status===401||response.status===403))failClosed();
+ if(!response.ok||!response.body||response.headers.get('content-type')?.includes('text/html'))throw new Error('标本暂不可用');
+ const stream=response.body.pipeThrough(new DecompressionStream('gzip'));
+ const buffer=await new Response(stream).arrayBuffer();
+ if(signal.aborted||!allowed(id))throw new DOMException('切换标本','AbortError');
+ const view=new DataView(buffer);
+ let offset=0;
+ function read(type,count,axes){
+  const a=new type(buffer,offset,count*axes);offset+=a.byteLength;
+  for(let k=0;k<axes;k++)for(let i=k*count+1;i<(k+1)*count;i++) a[i]+=a[i-1];
+  return a;
+ }
+ const meshes=[];
+ for(let k=0;k<7;k++){
+  const n=view.getUint32(offset,true), t=view.getUint32(offset+4,true); offset+=8;
+  const xyz=read(Int16Array,n,3),norm=read(Int8Array,n,4),tris=read(Uint16Array,t,3);
+  const v=new Float32Array(n*7), idx=new Uint16Array(t*3);
+  for(let i=0,p=0;i<n;i++){
+   v[p++]=xyz[i]/2048;v[p++]=xyz[n+i]/2048;v[p++]=xyz[2*n+i]/2048;
+   v[p++]=norm[i]/127;v[p++]=norm[i+n]/127;v[p++]=norm[i+n*2]/127;v[p++]=(norm[i+n*3]&255)/255;
+  }
+  for(let i=0,p=0;i<t;i++){idx[p++]=tris[i];idx[p++]=tris[i+t];idx[p++]=tris[i+2*t]}
+  meshes.push({v,idx,color:tissues[k%4]});
+ }
+ if(offset!==buffer.byteLength)throw new Error('标本网格数据不完整');
+ if(low)return meshes;
+ if(recent.size>=2)recent.delete(recent.keys().next().value);
+ recent.set(id,meshes);
+ return meshes;
+}
+// Blender Z is the tooth axis. Apply yaw about Z, then pitch about screen X.
+function frameFor(meshes,angle,tilt,w,h,cssW,cssH,axis=1){
+ const y=angle*Math.PI/180,p=tilt*Math.PI/180,c=Math.cos(y),s=Math.sin(y),t=Math.cos(p),u=Math.sin(p);
+ // A half-turn about the viewing axis reverses X and Z together, preserving handedness.
+ const rot=[axis*c,-axis*s,0, u*s,u*c,t*axis, -t*s,-t*c,u*axis];
+ let l=99,r=-99,b=99,a=-99;
+ for(const {v} of meshes)for(let i=0;i<v.length;i+=7){
+  const x=axis*(c*v[i]-s*v[i+1]),y=u*(s*v[i]+c*v[i+1])+axis*t*v[i+2];
+  if(x<l)l=x;if(x>r)r=x;if(y<b)b=y;if(y>a)a=y;
+ }
+ const compact=cssW<626,short=cssH<320;
+ const top=showLabels?(short?49:compact?106:73):(compact?71:37),bot=short?22:showLabels&&Math.abs(tilt)>81?68:50;
+ const gutter=showLabels?(cssW<340?70:cssW<530?78:cssW<700?102:130):(compact?21:53);
+ const scale=Math.min((w-w/cssW*(2*gutter))/(r-l), (h-h/cssH*(top+bot))/(a-b));
+ return {l,r,a,b,rot,scale,ox:w/2-scale*(l+r)/2,oy:h/2+scale*(b+a)/2+(top-bot)*.5*h/cssH};
+}
+function webgl(canvas){
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true,preserveDrawingBuffer:false});
+ if(!gl)return null;
+ const program=gl.createProgram();
+ function shader(type,source){
+  const sh=gl.createShader(type);
+  gl.shaderSource(sh,source);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));
+  gl.attachShader(program,sh);gl.deleteShader(sh);
+ }
+ shader(gl.VERTEX_SHADER,`
+  attribute vec3 pos,normal;
+  attribute float occlusion;
+  uniform mat3 orient;
+  uniform vec4 frame;
+  varying vec3 N;
+  varying float shade;
+  void main(){
+   vec3 point=pos*orient;
+   N=normal*orient;
+   shade=occlusion;
+   gl_Position=vec4(point.xy*frame.xy+frame.zw,-point.z*.05,1.);
+  }`);
+ shader(gl.FRAGMENT_SHADER,`
+  precision highp float;
+  varying vec3 N;
+  varying float shade;
+  uniform vec3 tint;
+  void main(){
+   vec3 n=normalize(N);
+   float mainLight=max(0.,dot(n,vec3(-.5145,.63,.581)));
+   float fill=max(0.,dot(n,vec3(.827,.16,.538)));
+   float edge=pow(1.-max(0.,n.z),3.);
+   float rim=max(0.,dot(n,vec3(.44,.81,-.38)));
+   float s=pow(max(0.,dot(n,vec3(-.289,.354,.89))),34.);
+   vec3 light=vec3(.405,.424,.452)+vec3(.61,.59,.555)*mainLight+fill*vec3(.21,.226,.239)+rim*.26;
+   vec3 rgb=tint*light*shade+shade*(vec3(.105,.145,.17)*edge+.112*s);
+   vec3 bright=max(rgb-vec3(.765),vec3(0.));
+   rgb=min(rgb,vec3(.765))+.235*(1.-exp(-bright/.235));
+   gl_FragColor=vec4(rgb,1.);
+  }`);
+ gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);
+ const loc=name=>gl.getUniformLocation(program,name),orientation=loc('orient'),frame=loc('frame'),tint=loc('tint');
+ const inputs=['pos','normal','occlusion'].map(x=>gl.getAttribLocation(program,x));
+ for(const i of inputs)gl.enableVertexAttribArray(i);
+ gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.clearColor(0,0,0,0);
+ const buffers=new Map();
+ function upload(kind,data){
+  const x=gl.createBuffer();gl.bindBuffer(kind,x);gl.bufferData(kind,data,gl.STATIC_DRAW);return x;
+ }
+ function clear(){
+  for(const pair of buffers.values())for(const buf of pair)gl.deleteBuffer(buf);
+  buffers.clear();gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ }
+ function paint(parts,{rot,scale,ox,oy},w,h){
+  gl.viewport(0,0,w,h);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix3fv(orientation,false,rot);
+  gl.uniform4f(frame,2*scale/w,2*scale/h,2*ox/w-1,1-2*oy/h);
+  for(const part of parts){
+   if(!buffers.has(part))buffers.set(part,[upload(gl.ARRAY_BUFFER,part.v),upload(gl.ELEMENT_ARRAY_BUFFER,part.idx)]);
+   const [verts,indices]=buffers.get(part);gl.bindBuffer(gl.ARRAY_BUFFER,verts);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);
+   gl.vertexAttribPointer(inputs[0],3,gl.FLOAT,false,28,0);
+   gl.vertexAttribPointer(inputs[1],3,gl.FLOAT,false,28,12);
+   gl.vertexAttribPointer(inputs[2],1,gl.FLOAT,false,28,24);
+   gl.uniform3fv(tint,part.color);
+   gl.drawElements(gl.TRIANGLES,part.idx.length,gl.UNSIGNED_SHORT,0);
+  }
+ }
+ return {paint,clear,hardware:true};
+}
+// Rasterize the same 3D triangles locally when the embedded web view has no WebGL.
+function software(canvas){
+ const tone=Array.from({length:512},(_,i)=>i<=195?i:195+60*(1-Math.exp((195-i)/60)));
+ const ctx=canvas.getContext('2d',{alpha:true});
+ let zbuf=null,pixels=null,verts=null;
+ function clear(){ctx.clearRect(0,0,canvas.width,canvas.height)}
+ function paint(parts,{rot:R,scale:S,ox,oy},w,h){
+  if(!pixels||pixels.width!==w||pixels.height!==h){
+   pixels=ctx.createImageData(w,h);zbuf=new Float32Array(w*h);
+  }
+  zbuf.fill(-50);const rgba=pixels.data;rgba.fill(0);
+  for(const {v,idx,color} of parts){
+   if(!verts||verts.length<v.length)verts=new Float32Array(v.length);
+   const a=verts;
+   for(let i=0;i<v.length;i+=7){
+    const x=v[i],y=v[i+1],z=v[i+2],nx=v[i+3],ny=v[i+4],nz=v[i+5];
+    a[i]=ox+S*(R[0]*x+R[1]*y);a[i+1]=oy-S*(R[3]*x+R[4]*y+R[5]*z);a[i+2]=R[6]*x+R[7]*y+R[8]*z;
+    const X=R[0]*nx+R[1]*ny,Y=R[3]*nx+R[4]*ny+R[5]*nz,Z=R[6]*nx+R[7]*ny+R[8]*nz;
+    const m=Math.max(0,-.5145*X+.63*Y+.581*Z),f=Math.max(0,.827*X+.16*Y+.538*Z),o=v[i+6]*255;
+    const e=(1-Math.max(0,Z))**3,l=Math.max(0,.44*X+.81*Y-.38*Z)*.26,s=.112*Math.max(0,-.289*X+.354*Y+.89*Z)**34;
+    a[i+3]=(color[0]*(.405+.61*m+.21*f+l)+.105*e+s)*o;
+    a[i+4]=(color[1]*(.424+.59*m+.226*f+l)+.145*e+s)*o;
+    a[i+5]=(color[2]*(.452+.555*m+.239*f+l)+.17*e+s)*o;
+   }
+   for(let i=0;i<idx.length;i+=3){
+    const A=idx[i]*7,B=idx[i+1]*7,C=idx[i+2]*7,ax=a[A],ay=a[A+1],bx=a[B],by=a[B+1],cx=a[C],cy=a[C+1];
+    const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,det=dx*ey-dy*ex;
+    if(det>=-1e-7)continue;
+    const x0=Math.max(0,Math.ceil(Math.min(ax,bx,cx))),x1=Math.min(w-1,Math.floor(Math.max(ax,bx,cx)));
+    const y0=Math.max(0,Math.ceil(Math.min(ay,by,cy))),y1=Math.min(h-1,Math.floor(Math.max(ay,by,cy)));
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+     const b=((x-ax)*ey-(y-ay)*ex)/det,c=(dx*(y-ay)-dy*(x-ax))/det,t=1-b-c;
+     if(b<-.00001||c<-.00001||t<-.00001)continue;
+     const j=y*w+x,z=t*a[A+2]+b*a[B+2]+c*a[C+2];
+     if(z<=zbuf[j])continue;
+     zbuf[j]=z;let p=4*j;
+     for(let k=3;k<=5;k++)rgba[p++]=tone[Math.round(t*a[A+k]+b*a[B+k]+c*a[C+k])];rgba[p]=255;
+    }
+   }
+  }
+  ctx.putImageData(pixels,0,0);
+ }
+ return {paint,clear,hardware:false};
+}
+
+const q=s=>document.querySelector(s),all=s=>Array.from(document.querySelectorAll(s));
+const pose={
+ // Z rotation for the facial view, relative mesial rotation, original image order.
+ 16:[180,-90,[1,0,3,2]],21:[180,-90,[1,0,3,2]],22:[180,-90,[1,0,3,2]],
+ 35:[142,90,[1,0,2,3]],44:[-20,-90,[0,1,2,3]],36:[180,90,[1,0,2,3]]
+};
+const stage=q('#stage'),dialog=q('dialog'),loader=q('#loading');
+let canvas=q('#viewer'),renderer,parts=null,token=0,id,mode=0,yaw=0,pitch=0,drag=null,raf=0,labels;
+const wrap=v=>v>=-180&&v<=180?v:((v%360+540)%360)-180;
+const clamp=v=>Math.min(90,Math.max(-90,v));
+const paintLabel=s=>s.replace('𬌗','<span class="occ">𬌗<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#occlusal"/></svg></span>');
+const crownAxis=()=>id<30?-1:1;
+const azimuth=()=>pose[id][0]+crownAxis()*yaw;
+let resolution='';
+const anchors={"16":[["近中颊尖",0,-2.8677871227264404,3.3248701095581055,9.627286911010742,"BMO",9],["远中颊尖",0,2.169992208480835,2.62491512298584,9.202028274536133,"BDO",9],["近中舌尖",0,-1.4367389678955078,-2.7658443450927734,9.628779411315918,"LMO",9],["远中舌尖",0,3.709991693496704,-2.275084972381592,8.43448257446289,"LDO",9],["斜嵴",0,1.1864937543869019,-0.16753476858139038,7.9531402587890625,"O",10],["近中窝",0,-0.4200079143047333,0.8749151229858398,6.668416976928711,"O",10],["远中窝",0,3.0406363010406494,0.10491514205932617,6.37242317199707,"O",10],["颊沟",0,0.21001940965652466,4.080373764038086,7.6321120262146,"BO",7],["远中舌沟",0,1.3999922275543213,-3.8009660243988037,7.072423934936523,"LO",7],["颊颈嵴",0,-1.6087830066680908,5.307703971862793,4.832508563995361,"B",5],["颈缘",0,-2.7298545837402344,5.076022148132324,3.9204955101013184,"B",6],["颈缘",0,0.41818761825561523,-4.727541923522949,3.492130994796753,"L",6],["颈缘",0,-3.850008010864258,-0.7350850105285645,4.097899436950684,"M",6],["颈缘",0,3.3588309288024902,1.4442856311798096,2.5062034130096436,"D",6],["近中颊根",2,-3.1503379344940186,6.097421646118164,-4.186104774475098,"B",9],["近中颊根",2,-4.317185878753662,3.5346667766571045,-5.317615032196045,"M",8],["远中颊根",2,2.0991766452789307,6.168322563171387,-5.247562408447266,"B",9],["远中颊根",2,3.1971793174743652,4.0944318771362305,-4.687329292297363,"D",8],["腭根",2,0.4899919033050537,-6.232680320739746,-4.547575950622559,"L",9],["腭根",2,-1.5878323316574097,-4.300052642822266,-5.66781759262085,"M",9],["腭根",2,2.563507556915283,-4.165339469909668,-5.736921787261963,"D",9],["根干",2,-1.4696459770202637,5.04957389831543,1.4716463088989258,"B",6],["根干",2,0.21000224351882935,-5.040315628051758,0.7007190585136414,"L",6],["根分叉",2,-0.14000800251960754,3.789296865463257,-0.6276421546936035,"B",8],["根分叉",2,-3.0092368125915527,-0.7757161855697632,-1.3976871967315674,"M",8],["根分叉",2,2.203094482421875,-0.3856391906738281,-0.7014445662498474,"D",8],["近中颊髓角",3,-1.936875343322754,2.317387342453003,4.910639762878418,"BMO",8],["近中舌髓角",3,-0.9753790497779846,-1.704329252243042,3.845050811767578,"LO",8],["髓室",3,-0.6398393511772156,1.8989449739456177,2.380455255508423,"B",8],["髓室",3,-0.34907692670822144,-1.8693079948425293,2.311486005783081,"L",8],["髓室",3,-1.422013282775879,0.10680487751960754,2.229708194732666,"M",8],["髓室",3,0.7235075235366821,0.24234376847743988,2.176766872406006,"D",8],["近中颊根",2,-2.7992117404937744,4.4642839431762695,-8.788908004760742,"A",9],["远中颊根",2,2.0362300872802734,4.723360061645508,-7.877739429473877,"A",9],["腭根",2,0.30833399295806885,-4.891263961791992,-9.628779411315918,"A",9],["近中颊根管",3,-3.0882973670959473,1.854914665222168,-2.7975757122039795,"L",9],["远中颊根管",3,1.3300617933273315,2.039198398590088,-0.9682174921035767,"L",9],["近中颊根管",3,-3.156778335571289,4.3973493576049805,-4.333712100982666,"B",9],["近中颊根管",3,-3.1631205081939697,3.8109750747680664,-3.0121402740478516,"M",9],["远中颊根管",3,2.169992208480835,4.327157020568848,-4.127575874328613,"B",9],["远中颊根管",3,2.3418214321136475,4.724915504455566,-5.387576103210449,"D",9],["腭根管",3,0.4218590259552002,-5.016260147094727,-5.105906963348389,"L",9],["腭根管",3,0.28225982189178467,-3.517791271209717,-3.2862844467163086,"B",9],["腭根管",3,-0.05743277072906494,-4.59051513671875,-5.31481409072876,"M",9],["腭根管",3,0.8579517602920532,-4.430206298828125,-5.103819847106934,"D",9]],"21":[["根尖",2,0.59375,1.71387,-9.66455,"BA",7],["牙根",2,-0.45508,2.44971,-5.42285,"B",4],["颈缘",0,0.24658,2.97607,-1.54883,"B",8],["根尖",2,0.45508,0.10498,-9.58984,"LA",7],["牙根",2,-0.31494,-2.66211,-4.93262,"L",4],["颈缘",0,0.38477,-3.14502,-1.22266,"L",8],["根尖",2,-0.10498,0.80518,-9.65283,"MA",7],["牙根",2,-2.3125,0.31494,-5.00293,"M",4],["颈缘",0,-3.24463,0.10498,2.62695,"M",8],["根尖",2,0.90918,1.01514,-9.7627,"DA",7],["牙根",2,1.33496,0.31494,-5.42285,"D",4],["颈缘",0,2.85498,0.0752,1.57764,"D",8],["近中切角",0,-3.18457,0.03467,9.16699,"BMO",10],["远中切角",0,2.7085,-0.10352,9.00684,"BDO",10],["近中缘",0,-3.41406,1.57373,5.49072,"B",6],["远中缘",0,3.51221,0.875,5.14697,"B",6],["切缘",0,-0.1748,-0.10449,9.85107,"BO",9],["切缘",0,-2.2749,-0.31494,9.65234,"M",7],["切缘",0,1.78467,-0.31445,9.63721,"D",7],["唇颈嵴",0,-0.104,3.29004,0.73779,"B",7],["近中边缘嵴",0,-2.69629,-1.30957,5.42822,"LO",9],["远中边缘嵴",0,2.76904,-1.95996,5.42969,"LO",9],["舌隆突",0,0.38867,-3.27832,0.31738,"LO",10],["舌隆突",0,-0.1084,-3.06689,0.66211,"M",9],["舌隆突",0,1.22705,-3.06738,0.32178,"D",9],["舌窝",0,-0.66553,-0.4082,6.33057,"L",10],["舌窝",0,-0.24512,-1.36719,4.2373,"O",9],["远中边缘嵴",0,2.6543,-1.89014,6.01221,"O",8],["近中边缘嵴",0,-2.55518,-1.52783,4.37744,"O",8],["舌隆突",0,0.24365,-2.91943,1.43604,"O",9],["切嵴",0,-0.24512,-1.04053,9.13721,"LO",8],["近中接触区",0,-3.77979,-0.24268,7.10693,"M",10],["远中接触区",0,3.77979,-0.31543,5.56445,"D",10],["髓角",3,-1.01514,0.66504,4.68945,"BO",8],["髓室",3,-0.1748,1.04297,1.92725,"B",8],["根管",3,-0.03516,0.31494,-5.41992,"B",9],["髓角",3,-1.01514,0.56396,4.65723,"LO",8],["髓室",3,0.10498,-0.27686,0.52734,"L",8],["根管",3,-0.03516,-0.02002,-5.84277,"L",9],["髓角",3,-1.15479,0.59521,4.65918,"MO",8],["髓室",3,-1.08496,0.57178,1.64746,"M",8],["根管",3,-0.41943,0.10498,-5.77246,"M",9],["髓角",3,1.02539,0.45508,4.5874,"DO",8],["髓室",3,0.89795,0.38477,1.99707,"D",8],["根管",3,0.1167,0.24512,-5.9126,"D",9]],"22":[["根尖",2,0.07031,0.7002,-9.16406,"BA",7],["牙根",2,0.04541,2.24023,-5.27979,"B",4],["颈缘",0,0.21045,3.1875,-1.77979,"B",8],["根尖",2,0.14062,-1.01758,-9.19971,"LA",7],["牙根",2,0.07031,-2.69482,-5.3501,"L",4],["颈缘",0,-0.20947,-3.23535,0.74023,"L",8],["根尖",2,-0.38379,-0.20996,-9.19971,"MA",7],["牙根",2,-1.99902,0.14014,-4.50977,"M",4],["颈缘",0,-2.67236,0.06982,3.47021,"M",8],["根尖",2,0.39111,-0.27979,-9.19971,"DA",7],["牙根",2,1.09033,-0.20898,-4.57812,"D",4],["颈缘",0,2.28369,-0.27979,2.49023,"D",8],["近中切角",0,-2.58936,-0.3501,8.83252,"BMO",10],["远中切角",0,2.17041,-0.06982,8.68506,"BDO",10],["近中缘",0,-2.89258,0.62988,5.49902,"B",6],["远中缘",0,2.82568,1.0498,5.22021,"B",6],["切缘",0,0.07031,-0.41992,9.32129,"BO",9],["切缘",0,-2.17041,-0.41992,9.15283,"M",7],["切缘",0,0.84033,-0.50684,9.21045,"D",7],["唇颈嵴",0,-0.20947,3.46191,-0.44971,"B",7],["舌隆突",0,-0.13965,-3.46484,2.14014,"LO",10],["舌隆突",0,-1.01025,-3.22021,2.2334,"M",9],["舌隆突",0,1.12061,-3.18799,2.07031,"D",9],["舌窝",0,0.42188,-1.01514,6.47998,"L",10],["舌窝",0,0.48193,-1.28369,5.50049,"O",9],["舌隆突",0,-0.07178,-3.10303,3.33008,"O",9],["切嵴",0,-0.9082,-0.87549,8.79053,"LO",8],["近中接触区",0,-3.25439,-0.48975,6.69043,"M",10],["远中接触区",0,3.25244,-0.27979,5.92041,"D",10],["髓室",3,-0.22852,0.28027,1.09033,"B",8],["根管",3,-0.20947,0.09277,-5.48975,"B",9],["髓室",3,-0.20947,0.14014,1.09131,"L",8],["根管",3,-0.20947,-0.38477,-5.48975,"L",9],["髓室",3,-0.24561,0.20996,1.09033,"M",8],["根管",3,-0.36426,-0.06982,-5.48975,"M",9],["髓室",3,-0.11182,0.20996,1.09033,"D",8],["根管",3,-0.03223,-0.06982,-5.48975,"D",9],["髓腔",3,-0.20947,0.06982,3.36572,"O",7]],"35":[["根尖",2,-0.24512,0.62988,-8.44824,"BA",7],["牙根",2,-1.5625,2.36719,-3.72656,"B",4],["颈缘",0,-2.84033,3.15332,1.57129,"B",8],["根尖",2,0.42969,-0.35059,-8.55762,"LA",7],["牙根",2,1.81934,-1.96045,-3.72754,"L",4],["颈缘",0,2.48486,-2.87012,1.91699,"L",8],["根尖",2,0.77588,0.06982,-8.55762,"MA",7],["牙根",2,1.49414,1.31152,-3.87598,"M",4],["颈缘",0,2.20508,2.02979,2.62354,"M",8],["根尖",2,-0.03516,-0.49023,-8.52148,"DA",7],["牙根",2,-1.15576,-1.50732,-3.65771,"D",4],["颈缘",0,-2.06494,-1.89014,2.05664,"D",8],["颊尖",0,-0.875,1.60986,8.70605,"OB",10],["颊尖",0,-1.08496,1.81982,8.63379,"B",10],["颊尖",0,0.03564,2.30908,8.46289,"M",9],["颊尖",0,-1.99463,0.62939,8.53174,"D",9],["近中舌尖",0,2.2749,-1.47021,8.51709,"OLM",10],["近中舌尖",0,2.41504,-1.68164,8.3999,"L",10],["近中舌尖",0,2.48486,-1.26025,8.34717,"M",9],["远中舌尖",0,-0.73486,-3.36035,7.0166,"OLD",10],["远中舌尖",0,-0.45508,-3.71094,6.89746,"L",10],["远中舌尖",0,-1.15479,-3.70996,6.91162,"D",9],["舌沟",0,0.24512,-2.38037,6.16943,"OL",9],["颊尖三角嵴",0,-0.21973,0.2041,8.38184,"O",7],["近中窝",0,1.50488,0.62988,6.38428,"O",8],["远中窝",0,-1.04736,-1.3999,5.72217,"O",8],["中央点隙",0,-0.03174,-1.55078,5.51318,"O",8],["颊轴嵴",0,-2.36279,3.57373,5.72461,"B",7],["近中接触区",0,2.43799,3.29004,6.2124,"M",10],["远中接触区",0,-3.08008,-2.93994,5.30225,"D",10],["髓室",3,-1.15674,1.91162,1.03955,"B",8],["根管",3,-0.24512,0.51904,-4.77783,"B",8],["髓室",3,1.01514,-1.23193,1.03223,"L",8],["根管",3,0.45605,-0.29492,-4.77637,"L",8],["髓室",3,0.66504,0.86963,1.03809,"M",8],["根管",3,0.39062,0.49121,-4.77979,"M",8],["髓室",3,-0.73486,-0.20996,1.0625,"D",8],["根管",3,-0.32715,-0.14014,-4.77783,"D",8],["颊侧髓角",3,-0.60645,1.20605,3.90576,"BO",9],["颊侧髓角",3,-0.31494,1.25977,3.87354,"MO",9],["颊侧髓角",3,-0.729,0.90918,3.85938,"DO",9],["舌侧髓角",3,1.50488,-0.86084,3.41211,"LO",9],["舌侧髓角",3,1.5498,-0.7002,3.41211,"MO",9],["舌侧髓角",3,1.36523,-0.88184,3.41211,"DO",9]],"44":[["颈缘",0,1.5752,-3.18506,2.36963,"B",8],["颈缘",0,-1.36523,3.42969,4.01611,"L",8],["颈缘",0,2.2749,0.8999,3.31641,"M",8],["颈缘",0,-2.99316,-1.36475,4.15625,"D",8],["颊根尖",2,0.03516,-0.6958,-10.19385,"BA",9],["颊根尖",2,0.38477,-0.1748,-10.1582,"MD",9],["颊根尖",2,-0.35547,-0.45508,-10.19385,"D",9],["舌根尖",2,-1.43506,2.88867,-7.44727,"LA",9],["舌根尖",2,-0.97852,2.62402,-7.39404,"M",9],["舌根尖",2,-1.54883,2.42334,-7.39404,"D",9],["颊根",2,0.80518,-2.37891,-5.57373,"B",8],["颊根",2,1.68506,0.10498,-5.71387,"M",8],["颊根",2,-1.46973,-1.01514,-5.85352,"D",8],["舌根",2,-1.43506,3.3623,-5.15381,"L",8],["舌根",2,-0.83496,2.26953,-5.54395,"M",8],["舌根",2,-2.03516,2.13281,-5.36621,"D",8],["根分叉",2,-1.39111,1.43555,-6.76367,"M",8],["根分叉",2,-1.6792,1.2251,-6.76367,"D",8],["根分叉",2,-1.43506,1.43506,-6.9375,"A",8],["根干",2,0.91553,-3.3252,0.09619,"B",5],["根干",2,-1.2251,2.80225,0.1665,"L",5],["根干",2,1.96191,0.5249,0.30615,"M",5],["根干",2,-2.55518,-1.15479,0.33545,"D",5],["颊尖",0,-0.31738,0.1084,10.42139,"OBL",10],["颊尖",0,-0.24414,-0.24365,10.33105,"B",10],["颊尖",0,-0.38477,0.5249,10.3418,"L",10],["颊尖",0,0.1748,0.24512,10.26953,"M",9],["颊尖",0,-0.66406,0.03369,10.33057,"D",9],["近中牙尖嵴",0,1.26855,0.38525,9.68701,"BO",9],["远中牙尖嵴",0,-1.50488,-1.57568,9.48779,"BO",9],["颊轴嵴",0,0.875,-3.06299,6.95654,"B",8],["颊颈嵴",0,1.08496,-3.85254,4.08643,"B",7],["近中接触区",0,3.56982,0.66553,6.74365,"M",10],["远中接触区",0,-3.13867,-1.85449,6.26318,"D",10],["远中窝",0,-1.52832,2.06494,7.86621,"O",9],["髓室",3,-0.06641,-1.29492,2.33643,"B",8],["颊侧根管",3,0.1748,-0.81836,-5.78369,"BA",9],["髓角",3,-0.24512,-0.26318,5.34619,"BO",8],["髓室",3,-0.875,1.24316,2.33643,"L",8],["舌侧根管",3,-1.36523,2.28711,-5.29346,"LA",9],["髓角",3,-0.45508,0.35205,5.34619,"LO",8],["髓室",3,0.13965,-0.03516,2.33643,"M",8],["颊侧根管",3,0.27637,-0.59521,-5.78369,"MA",9],["舌侧根管",3,-1.28271,2.20508,-5.29346,"MA",9],["髓角",3,-0.08691,0.1748,5.34619,"MO",8],["髓室",3,-0.69971,-0.38477,2.33643,"D",8],["颊侧根管",3,0.00098,-0.73486,-5.78369,"DA",9],["舌侧根管",3,-1.37939,2.20508,-5.29346,"DA",9],["髓角",3,-0.67822,-0.03516,5.34619,"DO",8]],"36":[["近中舌尖",0,2.3681640625,-2.2333984375,8.15673828125,"LO",10],["远中舌尖",0,-1.05419921875,-2.53173828125,7.10693359375,"LO",10],["远中尖",0,-4.126953125,0.73583984375,7.96630859375,"BDO",10],["近中颊尖",0,3.1962890625,2.49072265625,8.99755859375,"BMO",10],["远中颊尖",0,-1.39697265625,2.97607421875,8.853515625,"BDO",10],["近中舌尖",0,2.72705078125,-2.1982421875,8.15380859375,"M",10],["近中舌尖",0,2.32373046875,-2.69482421875,8.01123046875,"L",9],["远中舌尖",0,-1.0654296875,-3.458984375,6.9755859375,"L",9],["远中尖",0,-4.20556640625,1.0888671875,7.89453125,"BD",9],["近中颊尖",0,3.24365234375,2.76904296875,8.8583984375,"B",9],["远中颊尖",0,-1.3916015625,3.255859375,8.77587890625,"B",9],["舌沟",0,0.42333984375,-3.802734375,6.302734375,"LO",9],["远中颊沟",0,-3.93603515625,2.68896484375,6.724609375,"BO",8],["颊沟",0,0.81298828125,4.54052734375,6.43896484375,"BO",8],["颈缘",0,-2.30712890625,-3.81396484375,1.47265625,"L",6],["颈缘",0,1.62744140625,4.65625,3.693359375,"B",6],["颈缘",0,4.76318359375,0.3623046875,3.0146484375,"M",6],["颈缘",0,-4.47705078125,-0.73388671875,1.9755859375,"D",6],["近中舌髓角",3,2.03271484375,-1.54150390625,3.0126953125,"LO",9],["近中颊髓角",3,2.1025390625,2.2197265625,3.0830078125,"BMO",9],["髓室",3,0.07275390625,-1.1748046875,1.2685546875,"L",8],["髓室",3,-0.44970703125,2.09814453125,1.3916015625,"B",8],["髓室",3,2.48095703125,0.4580078125,1.68212890625,"M",8],["髓室",3,-2.201171875,0.14208984375,1.2705078125,"D",8],["近中舌根管",3,3.22265625,-2.06640625,-4.619140625,"L",9],["近中舌根管",3,3.46728515625,-1.64306640625,-4.6123046875,"M",9],["近中颊根管",3,2.52294921875,2.5078125,-5.45703125,"B",9],["近中颊根管",3,2.697265625,2.27490234375,-5.1748046875,"M",9],["远中根管",3,-2.7275390625,-1.2587890625,-2.79736328125,"L",9],["近中颊根管",3,2.52392578125,2.16943359375,-4.53076171875,"L",9],["近中舌根管",3,3.21826171875,-1.3291015625,-4.8759765625,"B",9],["远中根管",3,-3.6982421875,1.232421875,-4.89990234375,"B",9],["远中根管",3,-4.169921875,0.25537109375,-4.89599609375,"D",9],["釉质颈突",0,0.5625,-3.18505859375,-0.5712890625,"L",8],["远中根",2,-3.35595703125,-2.73779296875,-4.47802734375,"L",9],["远中根",2,-3.83544921875,3.15576171875,-4.82080078125,"B",9],["远中根",2,-5.21240234375,0.1064453125,-4.19873046875,"D",9],["根分叉",2,0.337890625,-2.54638671875,-0.8740234375,"L",8],["根分叉",2,0.27978515625,0.91748046875,-0.97900390625,"B",8],["根干",2,0.4931640625,4.13671875,0.88916015625,"B",6],["远中根尖",2,-4.84716796875,0.1298828125,-8.99755859375,"A",9],["近中根",2,3.4072265625,-3.2958984375,-4.22998046875,"L",9],["近中根",2,2.4111328125,4.03271484375,-4.67626953125,"B",9],["近中根",2,4.43505859375,0.3505859375,-4.2998046875,"M",9],["近中根尖",2,2.1005859375,0.10595703125,-8.99609375,"A",9]]};
+// Anchors and triangles share the unmodified specimen coordinates.
+const fdi=n=>n===16?26:n;
+const englishFaces=()=>[id===21||id===22?'Labial':'Buccal',id<30?'Palatal':'Lingual','Mesial','Distal',id===21||id===22?'Incisal':'Occlusal'];
+const overlay=q('#leaders'),bearing=q('#bearing'),toggle=q('#annotate');
+let showLabels=true,settle;
+function conceal(){
+ clearTimeout(settle);
+ overlay.replaceChildren();
+ bearing.hidden=true;
+}
+function deferAtlas(frame,W,H,w,h){
+ conceal();
+ if(!showLabels||drag||!parts)return;
+ settle=setTimeout(()=>annotate(frame,W,H,w,h),95);
+}
+toggle.onclick=()=>{
+ showLabels=!showLabels;toggle.setAttribute('aria-pressed',String(showLabels));
+ conceal();requestPaint();
+};
+// The same orthographic projection as the renderer. For each candidate, intersect
+// a ray with *all* visible triangles (including other tissues), in screen-row bins.
+function visibility(rows,meshes,r,tolerance){
+ if(!rows.length)return;
+ const bins=new Map(),bucket=y=>Math.floor(y*3);
+ for(const p of rows){
+  const k=bucket(p.v);
+  if(!bins.has(k))bins.set(k,[]);
+  bins.get(k).push(p);
+ }
+ for(const {v,idx} of meshes){
+  const a=new Float32Array(v.length/7*3);
+  for(let i=0,j=0;i<v.length;i+=7){
+   const x=v[i],y=v[i+1],z=v[i+2];
+   a[j++]=r[0]*x+r[1]*y;
+   a[j++]=r[3]*x+r[4]*y+r[5]*z;
+   a[j++]=r[6]*x+r[7]*y+r[8]*z;
+  }
+  for(let i=0;i<idx.length;i+=3){
+   const A=3*idx[i],B=3*idx[i+1],C=3*idx[i+2],av=a[A+1],bv=a[B+1],cv=a[C+1];
+   const lo=Math.min(av,bv,cv),hi=Math.max(av,bv,cv);
+   for(let j=bucket(lo);j<=bucket(hi);j++){
+    const ps=bins.get(j);if(!ps)continue;
+    const ax=a[A],bx=a[B],cx=a[C];
+    for(const p of ps){
+     if(p.hidden||p.v<lo||p.v>hi||p.u<Math.min(ax,bx,cx)||p.u>Math.max(ax,bx,cx))continue;
+     const det=(bx-ax)*(cv-av)-(cx-ax)*(bv-av);
+     if(Math.abs(det)<1e-11)continue;
+     const b=((p.u-ax)*(cv-av)-(p.v-av)*(cx-ax))/det;
+     const c=((p.v-av)*(bx-ax)-(p.u-ax)*(bv-av))/det;
+     if(b<0||c<0||b+c>1)continue;
+     const depth=(1-b-c)*a[A+2]+b*a[B+2]+c*a[C+2];
+     if(depth>p.z+tolerance)p.hidden=true;
+     if(Math.abs(depth-p.z)<=tolerance)p.hit=true;
+    }
+   }
+  }
+ }
+}
+function orient(r){
+ const [base,m]=pose[id];
+ const axes=[base,base+180,base+m,base-m].map(a=>[-Math.sin(a*Math.PI/180),-Math.cos(a*Math.PI/180),0]);
+ axes.push([0,0,1],[0,0,-1]);
+ return axes.map(([x,y,z],i)=>({i,key:'BLMDOA'[i],dx:r[0]*x+r[1]*y,dy:-(r[3]*x+r[4]*y+r[5]*z),dot:r[6]*x+r[7]*y+r[8]*z}));
+}
+function svgNode(tag,attr,parent=overlay){
+ const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const k in attr)node.setAttribute(k,attr[k]);
+ parent.append(node);return node;
+}
+function annotate(frame,W,H,w,h){
+ if(!parts||drag||!showLabels)return;
+ const {rot:r,ox,oy,scale}=frame,dirs=orient(r),primary=dirs.slice().sort((a,b)=>b.dot-a.dot)[0];
+ const i=primary.i,en=englishFaces(),cn=i===5?'根尖观':labels[i];
+ bearing.innerHTML='<b>'+paintLabel(cn)+'</b>'+' <span>'+(en[i]||'Apical')+'</span>';
+ bearing.hidden=false;
+ overlay.setAttribute('viewBox','0 0 '+w+' '+h);
+ const table=anchors[id]||[],candidates=[];
+ for(const [name,part,X,y,z,mask,priority] of table){
+  if(!groups[mode].includes(part)||(!mode&&part===3))continue;
+  const strength=Math.max(...dirs.filter(d=>mask.includes(d.key)).map(d=>d.dot));
+  const threshold=id===36&&part===0&&name.endsWith('尖')?.35:.43;
+  if(strength<threshold)continue;
+  const x=X,u=r[0]*x+r[1]*y,v=r[3]*x+r[4]*y+r[5]*z;
+  const depth=r[6]*x+r[7]*y+r[8]*z;
+  candidates.push({name,part,u,v,z:depth,x:(ox+u*scale)*w/W,y:(oy-v*scale)*h/H,score:priority+strength*.8});
+ }
+ const coarse=canvas.dataset.quality==='preview';
+ visibility(candidates,groups[mode].map(i=>parts[i]),r,coarse?.17:.035);
+ const chosen=[],small=w<530,fs=w<340?11:small?12:w<700?13:14,gap=fs+10;
+ const left=[],right=[],near=small?10:15;
+ const low=h<320?63:w<610?94:76,high=h-(h<320?16:45);
+ const limit=Math.max(1,Math.min(small?5:6,Math.floor((high-low)/gap)+1));
+ for(const p of candidates.sort((a,b)=>b.score-a.score)){
+  if(p.hidden||(!p.hit&&mode===1&&p.part!==3))continue;
+  if(chosen.some(t=>p.name===t.name||Math.hypot(p.x-t.x,p.y-t.y)<near))continue;
+  function cost(list,s){
+   const extra=Math.max(0,(p.x-w/2)*s);
+   return list.length>=limit?Infinity:extra*2.7+list.reduce((v,t)=>v+Math.max(0,gap+4-Math.abs(p.y-t.y)),0)+list.length*3;
+  }
+  const side=cost(left,1)<=cost(right,-1)?left:right;
+  if(side.length<limit){side.push(p);chosen.push(p)}
+ }
+ const lanes=[[],[]];
+ const halfWidth=(frame.r-frame.l)*scale*w/W/2;
+ for(const side of [left,right]){
+  const s=side===left?-1:1;
+  const edge=w/2+s*Math.min(halfWidth+(small?15:38),w/2-(small?8:17)-fs*Math.max(1,...side.map(t=>t.name.length)));
+  side.sort((a,b)=>a.y-b.y||s*(a.x-b.x));
+  // Pool adjacent rows only where the original horizontal leaders would collide.
+  const groups=[];
+  for(const p of side){
+   groups.push({sum:p.y-groups.reduce((n,g)=>n+g.items.length,0)*gap,items:[p]});
+   while(groups.length>1){
+    const a=groups.at(-2),b=groups.at(-1);
+    if(a.sum/a.items.length<=b.sum/b.items.length)break;
+    a.items.push(...b.items);a.sum+=b.sum;groups.pop();
+   }
+  }
+  let j=0;
+  for(const g of groups)for(const p of g.items){
+   const y=Math.max(low,Math.min(high-(side.length-1)*gap,g.sum/g.items.length))+gap*j++;
+   lanes[+(s>0)].push(y);
+   const end=edge-s*5,mid=p.x+s*Math.min(Math.abs(end-p.x)*.48,Math.abs(y-p.y)*1.5);
+   const line='M'+p.x.toFixed(2)+' '+p.y.toFixed(2)+' L'+mid.toFixed(2)+' '+y.toFixed(2)+' H'+end.toFixed(2);
+   const item=svgNode('g',{'data-name':p.name});
+   svgNode('path',{d:line,stroke:'#0b2735','stroke-width':2.5,opacity:.87},item);
+   svgNode('path',{d:line,stroke:'#b4ebdf','stroke-width':1.05},item);
+   svgNode('circle',{cx:p.x,cy:p.y,r:small?2.45:2.9,fill:'#a1f8de',stroke:'#082e35','stroke-width':1.5},item);
+   svgNode('text',{x:edge,y:y+fs*.34,'font-size':fs,'text-anchor':s<0?'end':'start'},item).textContent=p.name;
+  }
+ }
+ // Side labels follow the visible directions, even after turning the tooth.
+ if(primary.dot>.995&&h>320){
+  const midY=(oy-(frame.a+frame.b)*scale/2)*h/H;
+  const halfHeight=(frame.a-frame.b)*scale*h/H/2;
+  const gapSteps=[0];
+  for(let j=1;j<Math.ceil((high-low)/4);j++)gapSteps.push(j*2,-j*2);
+  const sideY=gapSteps.map(t=>midY+t).find(v=>v>low&&v<high&&lanes.every(list=>list.every(o=>Math.abs(o-v)>=fs+7)));
+  for(const d of dirs.slice(0,4)){
+   if(Math.abs(d.dot)>.09)continue;
+   const text=labels[d.i].replace('面','')+' '+en[d.i][0];
+   let x,y;
+   if(Math.abs(d.dx)>.985){
+    const s=Math.sign(d.dx),occupied=lanes[+(s>0)];
+    x=w/2+s*Math.min(w/2-29,halfWidth+(small?36:69));
+    const ideal=midY+d.dy*halfHeight;
+    y=Math.abs(sideY-midY)<halfHeight*.68?sideY:
+      gapSteps.map(t=>ideal+t).find(v=>v>low&&v<high&&occupied.every(o=>Math.abs(o-v)>=fs+7));
+    if(y===undefined)continue;
+   }else if(Math.abs(d.dy)>.985){
+    x=w/2+d.dx*halfWidth;y=midY+(halfHeight+13)*d.dy;
+    if(y<(w<626?91:52)||y>h-39)continue;
+   }else continue;
+   svgNode('text',{x,y:y+4,'font-size':fs-1,'text-anchor':'middle',class:'dir'}).textContent=text;
+  }
+ }
+}
+
+const base='/api/v1/teeth/',free=36;
+let account=null,validUntil=0,refreshTimer,expireTimer,attempt=0,checking;
+const asset=(n,url)=>n===free?url:base+url;
+function localID(){
+ try{return JSON.parse(localStorage.getItem('flutter.userId'))}catch{return null}
+}
+function allowed(n){
+ return n===free||!!(account&&account===localID()&&Date.now()<validUntil);
+}
+function explain(msg){
+ const area=q('#access');area.classList.toggle('vip',!!account);
+ q('#permission').innerHTML=msg||(account?'<strong>VIP</strong> · 全部 6 颗已解锁':'<strong>36 免费体验</strong> · 齿间 VIP 解锁其余 5 颗');
+ for(const b of all('nav button')){
+  const n=+b.value,locked=!allowed(n);
+  b.classList.toggle('locked',locked);
+  b.title=fdi(n)+' '+data[n][0]+(locked?' · 需齿间 VIP':'');
+  b.setAttribute('aria-label',b.title);
+ }
+}
+function revoke(msg){
+ attempt++;checking?.abort();clearTimeout(expireTimer);clearTimeout(refreshTimer);
+ account=null;validUntil=0;
+ for(const key of recent.keys())if(key!==free)recent.delete(key);
+ if(q('#photo').getAttribute('src')?.includes(base)){
+  if(dialog.open)dialog.close();
+  q('#photo').removeAttribute('src');q('#photo').alt='';q('#cap').textContent='';
+ }
+ if(id&&id!==free){
+  pending?.abort();drag=null;canvas.classList.remove('drag');
+  q('#again').onclick=null;
+  select(free);
+ }
+ explain(msg);
+}
+function failClosed(){
+ revoke('会员状态已变化，当前仅开放 36。');
+}
+function poll(){
+ clearTimeout(refreshTimer);
+ if(account&&!document.hidden)refreshTimer=setTimeout(()=>refreshAccess(),45000);
+}
+async function refreshAccess(wanted){
+ const seq=++attempt,started=Date.now();
+ checking?.abort();
+ const controller=checking=new AbortController(),timeout=setTimeout(()=>controller.abort(),6000);
+ try{
+  const res=await fetch(base+'access',{signal:controller.signal,credentials:'same-origin',mode:'same-origin',cache:'no-store',redirect:'error'});
+  if(!res.ok)throw Error();
+  const a=await res.json();
+  if(seq!==attempt)return;
+  const until=started+Math.floor(a.remainingSeconds*1000);
+  if(!a.loggedIn||!a.vip||!a.userId||localID()!==a.userId||!Number.isFinite(until)||until<=Date.now()){
+   const message=a.loggedIn&&a.userId===localID()?'当前账号可看 36，其他牙位需齿间 VIP。':'请返回齿间登录并同步，再刷新权限。';
+   revoke(wanted?message:undefined);return;
+  }
+  if(account&&account!==a.userId)revoke();
+  account=a.userId;validUntil=until;explain();
+  clearTimeout(expireTimer);
+  expireTimer=setTimeout(failClosed,Math.min(2147483600,until-Date.now()));
+  poll();
+  if(typeof wanted==='number'&&allowed(wanted))select(wanted);
+ }catch{
+  if(seq===attempt)revoke('暂时无法确认会员状态，仍可体验 36。');
+ }finally{clearTimeout(timeout)}
+}
+function choose(n){
+ if(n===free){attempt++;checking?.abort();explain();poll();select(n);return}
+ if(!allowed(n))explain('正在核对齿间会员状态…');
+ refreshAccess(n);
+}
+function startAccess(){
+ localID(); // Ensure this document subscribes to the shared preference area in WebKit.
+ explain();select(free);refreshAccess();
+ q('#recheck').onclick=()=>refreshAccess(true);
+ window.addEventListener('storage',e=>{
+  if(e.key===null||e.key==='flutter.userId'||e.key==='flutter.expiredStudySession'){
+   revoke();if(e.key==='flutter.userId'&&e.newValue)refreshAccess();
+  }
+ });
+ window.addEventListener('pagehide',()=>revoke());
+ window.addEventListener('pageshow',e=>{if(e.persisted)refreshAccess()});
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){clearTimeout(refreshTimer);return}
+  if(account&&!allowed(id))failClosed();
+  refreshAccess();
+ });
+ window.addEventListener('focus',()=>{if(!document.hidden)refreshAccess()});
+}
+
+function requestPaint(){if(!raf)raf=requestAnimationFrame(draw)}
+function draw(){
+ raf=0;
+ if(!parts)return;
+ const w=stage.clientWidth,h=stage.clientHeight;
+ if(!w||!h)return;
+ const dpr=renderer.hardware?Math.min(devicePixelRatio||1,2.5,2560/Math.max(w,h)):Math.min(2, (drag?570:1320)/Math.max(w,h));
+ const W=Math.round(w*dpr),H=Math.round(h*dpr);
+ if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
+ const visible=groups[mode].map(i=>parts[i]);
+ const frame=frameFor(visible,azimuth(),pitch,W,H,w,h,crownAxis());
+ renderer.paint(visible,frame,W,H);
+ deferAtlas(frame,W,H,w,h);
+ loader.hidden=true;canvas.dataset.ready=id;canvas.dataset.quality=resolution;
+}
+function initialView(){return id===36?[166.3,25.9]:[0,0]}
+function presets(){
+ const axis=crownAxis(),mesial=axis*pose[id][1];
+ // 36: buccal view M on screen left; occlusal view B up, M right.
+ return [[0,0],[180,0],[mesial,0],[-mesial,0],[id===36?180:0,axis*90]];
+}
+function turn(y,p){
+ conceal();yaw=wrap(y);pitch=clamp(p);
+ for(const [key,v] of [['yaw',yaw],['pitch',pitch]]){
+  const el=q('#'+key);el.value=Math.round(v);
+  el.style.setProperty('--val',((v-el.min)/(el.max-el.min)*100)+'%');
+  q('output[for='+key+']').textContent=Math.round(v)+'°';
+ }
+ const match=presets().findIndex(([a,b])=>Math.abs(pitch-b)<.5&&(Math.abs(b)===90||Math.abs(wrap(a-yaw))<.5));
+ const front=mode===1&&Math.abs(wrap(azimuth()))<.5&&Math.abs(pitch)<.5;
+ q('#faceName').innerHTML=match>=0?paintLabel(labels[match]):front?'开窗正视':'自由视角';
+ all('#faces button').forEach((btn,i)=>btn.setAttribute('aria-pressed',match===i));
+ requestPaint();
+}
+function layer(i,front=false){
+ mode=i;
+ const buttons=all('#layers button');
+ buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ q('#layerName').textContent=buttons[i].textContent;
+ q('#sectionFront').hidden=i!==1;
+ if(i===1&&front)turn(-crownAxis()*pose[id][0],0);else turn(yaw,pitch);
+}
+function bindCanvas(){
+ canvas.addEventListener('pointerdown',e=>{
+  if(e.button!==0||!e.isPrimary||drag||!parts)return;
+  conceal();canvas.setPointerCapture(e.pointerId);canvas.classList.add('drag');
+  drag={x:e.clientX,y:e.clientY,id:e.pointerId,yaw,pitch};
+ });
+ canvas.addEventListener('pointermove',e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  const k=270/Math.min(stage.clientWidth,stage.clientHeight);
+  turn(drag.yaw+(e.clientX-drag.x)*k,drag.pitch+(e.clientY-drag.y)*k);
+ });
+ function stop(e){
+  if(drag&&drag.id===e.pointerId){drag=null;canvas.classList.remove('drag');requestPaint()}
+ }
+ for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,stop);
+ canvas.addEventListener('keydown',e=>{
+  const step=e.shiftKey?1:5;
+  const turns={ArrowLeft:[yaw-step,pitch],ArrowRight:[yaw+step,pitch],ArrowUp:[yaw,pitch-step],ArrowDown:[yaw,pitch+step],Home:initialView()};
+  if(Object.hasOwn(turns,e.key)){e.preventDefault();turn(...turns[e.key])}
+ });
+}
+function useSoftware(){
+ const old=canvas;canvas=old.cloneNode(false);old.replaceWith(canvas);
+ drag=null;canvas.classList.remove('drag');renderer=software(canvas);bindCanvas();requestPaint();
+}
+function init(){
+ try{renderer=webgl(canvas)}catch{}
+ if(!renderer)useSoftware();else{
+  bindCanvas();
+  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();useSoftware()},{once:true});
+ }
+ new ResizeObserver(requestPaint).observe(stage);
+ window.addEventListener('resize',requestPaint);
+ for(const n of [21,22,16,35,36,44]){
+  const b=document.createElement('button');
+  b.value=n;b.dataset.fdi=fdi(n);b.title=data[n][0];b.setAttribute('aria-label',fdi(n)+' '+data[n][0]);
+  b.innerHTML='<b>'+fdi(n)+'</b><span>'+data[n][0]+'</span>';b.onclick=()=>choose(n);
+  q('nav').append(b);
+ }
+ for(const b of all('#layers button'))b.onclick=()=>layer(+b.dataset.mode,true);
+ q('#yaw').oninput=e=>turn(+e.target.value,pitch);
+ q('#pitch').oninput=e=>turn(yaw,+e.target.value);
+ q('#reset').onclick=()=>turn(...initialView());
+ q('#sectionFront').onclick=()=>turn(-crownAxis()*pose[id][0],0);
+ const expand=q('#expand');
+ function full(on){
+  document.body.classList.toggle('full',on);
+  expand.title=on?'退出放大':'放大观察';
+  expand.setAttribute('aria-label',expand.title);expand.setAttribute('aria-pressed',on);
+  expand.querySelector('path').setAttribute('d',on?'M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4':'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5');
+  for(const el of all('header,nav,aside,#photos,details,#access'))el.inert=on;
+  requestPaint();
+ }
+ expand.onclick=()=>full(!document.body.classList.contains('full'));
+ window.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('full'))full(false)});
+ dialog.onclick=()=>dialog.close();startAccess();
+}
+function gallery(name){
+ const list=q('#gallery');list.replaceChildren();
+ const pics=[[-1,'分层对照'],...pose[id][2].map((view,i)=>{
+  const caption=labels[i];
+  return [view,caption];
+ }),[4,labels[4]]];
+ for(const [view,title] of pics){
+  const b=document.createElement('button'),pic=new Image(),cap=document.createElement('span');
+  pic.classList.toggle('half-turn',id<30&&view!==4);
+  pic.alt='';pic.loading='lazy';pic.decoding='async';
+  pic.onerror=()=>{b.hidden=true;if(!list.querySelector('button:not([hidden])'))q('#photos').hidden=true};
+  pic.fetchPriority='low';
+  pic.src=asset(id,'images/'+id+(view<0?'-layers':'-view'+view)+'.png');
+  cap.innerHTML=paintLabel(title);b.append(pic,cap);
+  b.onclick=()=>{
+   if(!allowed(id)){failClosed();return}
+   q('#photo').className=pic.className;
+   q('#photo').src=pic.src;q('#photo').alt=name+' '+title;
+   q('#cap').innerHTML=view<0?(id<30?'左为髓腔铸型　中为纵向开窗　右为整牙':'左为整牙　中为纵向开窗　右为髓腔铸型'):name+' · '+paintLabel(title);
+   dialog.showModal();
+  };list.append(b);
+ }
+}
+async function select(n){
+ if(!allowed(n)){failClosed();return}
+ if(id===n&&parts)return;
+ conceal();drag=null;canvas.classList.remove('drag');
+ pending?.abort();
+ pending=new AbortController();
+ const seq=++token;id=n;parts=null;delete canvas.dataset.ready;delete canvas.dataset.quality;renderer.clear();
+ resolution='';q('#again').hidden=true;q('#gesture').textContent='左右拖动旋转，上下拖动翻看';
+ loader.classList.add('busy');loader.hidden=false;loader.textContent='正在读取三维标本…';
+ const anterior=id===21||id===22;
+ labels=[anterior?'唇面':'颊面',id<30?'腭面':'舌面','近中面','远中面',anterior?'切缘观':'𬌗面'];
+ const [name,note]=data[id],fileName=fdi(id)+' '+name;
+ q('.num').textContent=fdi(id);q('h2').textContent=name;
+ q('#note').textContent=note;
+ q('#orientation').textContent=id===36?'教学修形 · 近中根已合为一根，内有两条根管。咬合面中央有扫描缺损。':id===16?'26 按颊根及牙尖形态定向。':'';
+ q('#orientation').hidden=id!==16&&id!==36;
+
+ all('nav button').forEach(b=>b.setAttribute('aria-pressed',Number(b.value)===id));
+ const faces=q('#faces');faces.replaceChildren();
+ labels.forEach((label,i)=>{
+  const b=document.createElement('button'),english=englishFaces()[i];
+  b.innerHTML='<span>'+paintLabel(label)+'</span><small lang="en">'+english+'</small>';
+  b.setAttribute('aria-label',label+' '+english);
+  b.onclick=()=>turn(...presets()[i]);faces.append(b);
+ });
+ [yaw,pitch]=initialView();layer(0);q('#photos').hidden=false;q('#gallery').replaceChildren();
+ // Only fetch the chosen tooth. Keep its angle, mode and drag state during refinement.
+ const signal=pending.signal,gesture=q('#gesture'),again=q('#again');
+ async function refine(){
+  if(seq!==token)return;
+  again.hidden=true;
+  if(parts)gesture.textContent='可拖动预览 · 正在加载精细模型';
+  try{
+   const full=await unpack(n,signal);
+   if(seq!==token)return;
+   if(!allowed(n)){failClosed();return}
+   renderer.clear();parts=full;resolution='full';
+   gesture.textContent='左右拖动旋转，上下拖动翻看';requestPaint();
+  }catch(err){
+   if(seq!==token)return;
+   if(parts){
+    gesture.textContent='轻量预览 · 精细模型加载失败';
+    again.onclick=refine;again.hidden=false;return;
+   }
+   loader.classList.remove('busy');loader.hidden=false;
+   loader.textContent=typeof DecompressionStream==='undefined'?'请使用新版 Safari 或 Chrome，也可下滑查看原图。':'标本加载失败，可重试或下滑查看原图。';
+   const retry=document.createElement('button');retry.textContent='重新加载';retry.onclick=()=>select(n);loader.append(retry);
+  }
+ }
+ if(!recent.has(n)&&typeof DecompressionStream!=='undefined'){
+  const gate=new AbortController();
+  const cancel=()=>gate.abort();
+  signal.addEventListener('abort',cancel,{once:true});
+  const limit=setTimeout(cancel,7000);
+  try{
+   const first=await unpack(n,gate.signal,true);
+   if(seq===token&&allowed(n)){parts=first;resolution='preview';requestPaint()}
+  }catch{/* If the lightweight request fails, still try the complete model. */}
+  finally{clearTimeout(limit);signal.removeEventListener('abort',cancel)}
+ }
+ if(seq!==token)return;
+ const high=refine();
+ gallery(fileName);
+ await high;
+}
+document.addEventListener('DOMContentLoaded',init,{once:true});
+
+</script>
+</body>
+</html>

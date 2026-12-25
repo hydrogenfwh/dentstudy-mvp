@@ -57,8 +57,90 @@ SchoolLibrary fixtureLibrary() => SchoolLibrary.fromJson({
       ],
     });
 
+SchoolLibrary examFixture({required bool vip}) => SchoolLibrary.fromJson({
+      'schools': [
+        {
+          'id': 'zhejiang-university',
+          'name': '浙江大学',
+          'recalledTitle': '历年真题',
+          'materialBundles': [],
+          'documents': [
+            for (final year in [2026, 2023])
+              {
+                'id': 'ZJU-Y-$year',
+                'title': '${year}年 · 352 口腔综合',
+                'subject': '口腔综合',
+                'section': 'recalled',
+                'state': 'verified_paper',
+                'sourceLabel': '真题',
+                'sourceFiles': ['真题'],
+                'claimedYears': [year],
+                'continuousQuestions': true,
+                'locked': year == 2023 && !vip,
+                // A stale body must never override the catalogue lock.
+                'text': year == 2023 ? '旧卷测试正文' : '一、名词解释\n1. 新卷测试正文',
+              },
+          ],
+        },
+      ],
+    });
+
+// Use the real navigation and lecture packs, but never put a private exam
+// body into the public Flutter assets just to exercise the reading screen.
+Future<SchoolLibrary> wenzhouReadingFixture() async {
+  final data =
+      jsonDecode(await rootBundle.loadString('assets/school_library.json'))
+          as Map<String, dynamic>;
+  final school = (data['schools'] as List)
+      .firstWhere((s) => s['id'] == 'wenzhou-medical-university');
+  final paper = (school['documents'] as List)
+      .firstWhere((d) => d['id'] == 'WZ-Y-2026-recalled');
+  paper['locked'] = false;
+  paper['text'] = '第001题 测试题目\n1. 参考答案第一点\n2. 参考答案第二点';
+  final library = SchoolLibrary.fromJson(data);
+  await loadSchoolBodies(library.schools
+      .firstWhere((s) => s.id == 'wenzhou-medical-university')
+      .forSection('materials'));
+  return library;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('public catalogues never include exam bodies or local exam paths',
+      () async {
+    for (final name in ['school_library.json', 'school_library_index.json']) {
+      final raw =
+          jsonDecode(await rootBundle.loadString('assets/$name')) as Map;
+      final schools = (raw['schools'] as List);
+      expect(
+          schools.map((s) => s['id']),
+          containsAll([
+            'dalian-medical-university',
+            'wenzhou-medical-university',
+            'zhejiang-university',
+          ]));
+      for (final school in schools) {
+        final papers = (school['documents'] as List)
+            .where((d) => d['section'] == 'recalled');
+        expect(papers, isNotEmpty);
+        for (final paper in papers) {
+          expect(paper.containsKey('text'), isFalse);
+          expect(paper.containsKey('recalledItems'), isFalse);
+          if (paper['hasText'] != true) continue;
+          expect(paper['locked'], isTrue);
+          expect(paper['bodyAsset'],
+              matches(RegExp(r'^/v1/school-exams/body/[a-f0-9]{64}\.json$')));
+        }
+        if (school['id'] == 'zhejiang-university') {
+          expect(school['materialBundles'], isEmpty);
+          expect(papers.map((d) => d['claimedYears'].single),
+              List.generate(24, (index) => 2026 - index));
+          expect(papers.every((d) => d['hasText'] == true), isTrue);
+        }
+      }
+    }
+  });
 
   test('bundled Dalian documents have two sections and no fabricated questions',
       () async {
@@ -112,6 +194,7 @@ void main() {
         library.schools.firstWhere((s) => s.id == 'wenzhou-medical-university');
     expect(school.name, '温州医科大学');
     expect(school.materialBundles, hasLength(10));
+    await loadSchoolBodies(school.forSection('materials'));
     expect(school.materialBundles.any((b) => b.matches('生物学宽度')), isTrue);
     expect(school.forSection('recalled'), isNotEmpty);
     final grouped = school.materialBundles
@@ -131,7 +214,8 @@ void main() {
       expect(d.text, isNot(contains('wxid_')));
       if (d.section == 'recalled') {
         expect(d.claimedYears, hasLength(1));
-        expect(d.text, isNot(contains('原资料标注：')));
+        expect(d.locked, isTrue);
+        expect(d.text, isEmpty);
       } else {
         expect(d.claimedYears, isEmpty);
       }
@@ -145,10 +229,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     app.store.glassEnabled = false;
-    final library = await tester.runAsync(() => SchoolLibrary.load());
-    await tester.runAsync(() => library!.schools
-        .firstWhere((s) => s.id == 'wenzhou-medical-university')
-        .loadBodies());
+    final library = await tester.runAsync(wenzhouReadingFixture);
     await tester.pumpWidget(
         MaterialApp(home: SchoolLibraryPage(loader: () async => library!)));
     await tester.pumpAndSettle();
@@ -162,6 +243,7 @@ void main() {
         .tap(find.byKey(const ValueKey('school-document-WZ-Y-2026-recalled')));
     await tester.pumpAndSettle();
     expect(find.text('来源：真题。主观题不自动判分。'), findsOneWidget);
+    expect(find.text('第001题 测试题目\n1. 参考答案第一点\n2. 参考答案第二点'), findsOneWidget);
     expect(find.textContaining('【原资料答案】'), findsNothing);
     expect(find.textContaining('PDF第'), findsNothing);
     expect(find.byKey(const ValueKey('school-answer-packs')), findsOneWidget);
@@ -172,14 +254,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final vip in [false, true]) {
+    testWidgets('Zhejiang papers respect catalogue access (vip=$vip)',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      app.store.glassEnabled = false;
+      final library = examFixture(vip: vip);
+      await tester.pumpWidget(
+          MaterialApp(home: SchoolLibraryPage(loader: () async => library)));
+      await tester.pumpAndSettle();
+      expect(find.text('学校真题正在更新中'), findsNothing);
+      expect(find.textContaining('资料包'), findsNothing);
+      await tester
+          .tap(find.byKey(const ValueKey('school-zhejiang-university')));
+      await tester.pumpAndSettle();
+      expect(
+          find.byKey(const ValueKey('school-section-materials')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('school-section-recalled')));
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('school-document-search'));
+      final old = find.byKey(const ValueKey('school-document-ZJU-Y-2023'));
+      final recent = find.byKey(const ValueKey('school-document-ZJU-Y-2026'));
+      expect(find.text('VIP'), vip ? findsNothing : findsOneWidget);
+      await tester.enterText(search, '旧卷测试正文');
+      await tester.pumpAndSettle();
+      expect(old, vip ? findsOneWidget : findsNothing);
+      expect(recent, findsNothing);
+      await tester.enterText(search, '2023');
+      await tester.pumpAndSettle();
+      expect(old, findsOneWidget);
+      await tester.tap(old);
+      await tester.pumpAndSettle();
+      if (vip) {
+        expect(find.text('旧卷测试正文'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.textContaining('近三年真题免费'), findsOneWidget);
+        expect(find.byType(SchoolDocumentPage), findsNothing);
+        expect(find.text('旧卷测试正文'), findsNothing);
+      }
+      await tester.enterText(search, '新卷测试正文');
+      await tester.pumpAndSettle();
+      expect(old, findsNothing);
+      await tester.tap(recent);
+      await tester.pumpAndSettle();
+      expect(find.text('一、名词解释\n1. 新卷测试正文'), findsOneWidget);
+      expect(find.byKey(const ValueKey('school-answer-packs')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('direct reading also blocks a locked paper', (tester) async {
+    final locked = examFixture(vip: false).schools.single.documents.last;
+    await tester
+        .pumpWidget(MaterialApp(home: SchoolDocumentPage(document: locked)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('近三年真题免费'), findsOneWidget);
+    expect(find.text('旧卷测试正文'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('lecture reading and merged sources do not relabel papers',
       (tester) async {
-    final raw = await tester
-        .runAsync(() => rootBundle.loadString('assets/school_library.json'));
-    final library =
-        SchoolLibrary.fromJson(jsonDecode(raw!) as Map<String, dynamic>);
-    final school =
-        library.schools.firstWhere((s) => s.id == 'wenzhou-medical-university');
+    final library = await tester.runAsync(wenzhouReadingFixture);
+    final school = library!.schools
+        .firstWhere((s) => s.id == 'wenzhou-medical-university');
     final bundle = school.materialBundles.first;
     final group = bundle.groups
         .firstWhere((g) => g.documents.every((d) => d.sourceLabel == '人卫讲义'));
@@ -195,8 +338,9 @@ void main() {
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(MaterialApp(
-        home:
-            SchoolDocumentPage(document: school.forSection('recalled').first)));
+        home: SchoolDocumentPage(
+            document:
+                school.forSection('recalled').firstWhere((d) => !d.locked))));
     await tester.pumpAndSettle();
     expect(find.text('来源：真题。主观题不自动判分。'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -210,7 +354,8 @@ void main() {
     expect(utf8.encode(encoded).length, lessThan(250000));
     final library =
         SchoolLibrary.fromJson(jsonDecode(encoded) as Map<String, dynamic>);
-    final first = library.schools.first.documents.firstWhere((d) => d.readable);
+    final materials = library.schools.first.forSection('materials');
+    final first = materials.firstWhere((d) => d.readable);
     expect(first.text, isEmpty);
     expect(first.bodyLoaded, isFalse);
     var calls = 0;
@@ -228,8 +373,7 @@ void main() {
     await Future.wait([one, two]);
     expect(first.bodyLoaded, isTrue);
     expect(first.text, '按需加载正文');
-    final second = library.schools.first.documents
-        .firstWhere((d) => d.readable && d.id != first.id);
+    final second = materials.firstWhere((d) => d.readable && d.id != first.id);
     await expectLater(
         second.loadBody(reader: (_) async => throw StateError('network')),
         throwsStateError);

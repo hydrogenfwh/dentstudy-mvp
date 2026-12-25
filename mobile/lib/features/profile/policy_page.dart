@@ -1,8 +1,50 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/shared.dart';
 import 'account_deletion_page.dart';
+
+void showBusinessLicense(BuildContext context) {
+  Navigator.of(context)
+      .push(MaterialPageRoute(builder: (_) => const BusinessLicensePage()));
+}
+
+/// Keep the supplied redaction intact. Rotation is display-only.
+class BusinessLicensePage extends StatelessWidget {
+  const BusinessLicensePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final title = usesEnglish ? 'Business license' : '营业执照';
+    return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: InteractiveViewer(
+              maxScale: 6,
+              child: Center(
+                  child: RotatedBox(
+                      quarterTurns: 3,
+                      child: Image(
+                          image: kIsWeb
+                              ? NetworkImage(Uri.base
+                                  .resolve('/contact/business-license.png')
+                                  .toString())
+                              : const AssetImage('assets/business-license.jpg'),
+                          fit: BoxFit.contain,
+                          semanticLabel: title,
+                          frameBuilder: (context, child, frame, cached) =>
+                              frame != null || cached
+                                  ? child
+                                  : const CircularProgressIndicator(),
+                          errorBuilder: (_, error, stackTrace) => RotatedBox(
+                              quarterTurns: 1,
+                              child: Text(usesEnglish
+                                  ? 'Unable to load the license. Please try again.'
+                                  : '营业执照加载失败，请稍后重试。')))))),
+        ));
+  }
+}
 
 enum PolicyTopic { agreement, privacy, copyright, submission, deletion }
 
@@ -84,22 +126,7 @@ class PolicyDetailPage extends StatelessWidget {
             ],
             if (topic == PolicyTopic.agreement) ...[
               OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: const Text('营业执照')),
-                    body: Center(
-                        child: InteractiveViewer(
-                      minScale: 0.8,
-                      maxScale: 4,
-                      child: const RotatedBox(
-                        quarterTurns: 3,
-                        child: Image(
-                            image: AssetImage('assets/business-license.jpg'),
-                            semanticLabel: '杭州临安智者企业服务工作室营业执照'),
-                      ),
-                    )),
-                  ),
-                )),
+                onPressed: () => showBusinessLicense(context),
                 icon: const Icon(Icons.badge_outlined),
                 label: const Text('查看营业执照'),
               ),
@@ -170,7 +197,7 @@ _PolicyContent _contentFor(PolicyTopic topic) {
         _PolicySection('账号与记录',
             '注册后请保管好密码，不要将账号转借他人。访客数据主要保存在当前设备，清除浏览器数据、卸载或更换设备可能导致记录丢失；登录账号后的同步情况以页面和实际网络状态为准。'),
         _PolicySection('会员、价格与续费',
-            '题库还在搭建，请勿充值。页面展示的方案及价格仅以实际下单页面为准。月卡为手动续费，不会自动扣款；其他方案的有效期与费用请在下单前查看。会员权益与账号关联，请确认登录了正确账号。'),
+            '会员按所选方案一次性付费，到期后可手动续费，不会自动扣款。付款前请核对登录账号、方案、有效期和收银台金额，会员权益将发放至下单账号。'),
         _PolicySection('订单与退款',
             '如发生重复扣款、未到账或对退款有疑问，请联系邮箱，提供订单号、支付时间和问题说明，请勿发送密码或验证码。我们会核对订单与支付状态，按照实际服务情况、双方约定和适用法律处理，不以本说明排除法律规定的消费者权利。删除账号不会自动发起退款。'),
         _PolicySection('你的责任',

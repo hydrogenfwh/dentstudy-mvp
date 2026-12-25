@@ -240,6 +240,7 @@ class _DafeiyuAvatarState extends State<DafeiyuAvatar> {
 
   Future<void> _load(DafeiyuPose pose) async {
     if (_images.containsKey(pose)) {
+      _lastLoadedPose = pose;
       _notifyReady(pose);
       return;
     }
@@ -247,9 +248,11 @@ class _DafeiyuAvatarState extends State<DafeiyuAvatar> {
     ui.Codec? codec;
     try {
       final bytes = await DefaultAssetBundle.of(context).load(pose.asset);
+      if (!mounted) return;
       codec = await ui.instantiateImageCodec(
           bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
           targetWidth: 256);
+      if (!mounted) return;
       final frame = await codec.getNextFrame();
       if (!mounted) {
         frame.image.dispose();
@@ -257,11 +260,19 @@ class _DafeiyuAvatarState extends State<DafeiyuAvatar> {
       }
       setState(() {
         _images[pose] = frame.image;
-        _lastLoadedPose = pose;
+        if (pose == widget.pose) _failed = false;
+        if (pose == widget.pose || _lastLoadedPose == null) {
+          _lastLoadedPose = pose;
+        }
       });
-      _notifyReady(pose);
+      if (pose == widget.pose) _notifyReady(pose);
     } catch (_) {
-      if (mounted && pose == widget.pose) setState(() => _failed = true);
+      if (mounted && pose == widget.pose) {
+        setState(() => _failed = true);
+        // The fallback is now visible. Let the host dismiss the interaction
+        // normally instead of waiting forever for a frame that cannot load.
+        _notifyReady(pose);
+      }
     } finally {
       codec?.dispose();
       _loading.remove(pose);

@@ -179,12 +179,124 @@ void main() {
                   jsonEncode({
                     'questions': [downloaded],
                   }),
-              200,
-              headers: {'content-type': 'application/json; charset=utf-8'});
+                  200,
+                  headers: {'content-type': 'application/json; charset=utf-8'});
             }));
     expect(
         store.questions.map((question) => question.id), ['q1', 'downloaded']);
     final cache = jsonDecode(disk['flutter.questionOverrides'] as String);
     expect(cache['questions'], hasLength(2));
+  });
+
+  test('long offline notes upload within the server byte limit', () async {
+    store
+      ..activeSessionId = null
+      ..baseUrl = 'https://test.invalid'
+      ..token = 'test-only-token';
+    final note = '题' * 10000;
+    await store.addMany([
+      for (var i = 0; i < 70; i++)
+        {'kind': 'note', 'questionId': 'q1', 'value': note},
+    ]);
+    final pendingIds = [...store.pending];
+    final sent = <String>[];
+    var requests = 0;
+    await http.runWithClient(
+        store.sync,
+        () => MockClient((request) async {
+              requests++;
+              expect(request.bodyBytes.length, lessThanOrEqualTo(2000000));
+              final events = jsonDecode(request.body)['events'] as List;
+              sent.addAll(events.map((e) => e['id'] as String));
+              return http.Response(jsonEncode({'events': []}), 200);
+            }));
+    expect(requests, 2);
+    expect(sent, pendingIds);
+    expect(store.pending, isEmpty);
+  });
+
+  test(
+      'server-withdrawn cached question stays pending without blocking other answers',
+      () async {
+    store
+      ..activeSessionId = null
+      ..baseUrl = 'https://test.invalid'
+      ..token = 'test-only-token'
+      ..questions = [
+        ...store.questions,
+        Question({'id': 'withdrawn', 'answer': 'A'})
+      ];
+    await store.add('withdrawn', 'review', submitted);
+    await store.add('q1', 'review', submitted);
+    final deferred = store.pending.first;
+    var requests = 0;
+    await http.runWithClient(() async {
+      await store.sync();
+      expect(requests, 1);
+      expect(store.pending, [deferred]);
+      expect(store.learning.attempts, hasLength(2));
+      await store.sync();
+    },
+        () => MockClient((request) async {
+              requests++;
+              final body = jsonDecode(request.body);
+              expect(body['deferMissingQuestions'], true);
+              final outgoing = body['events'] as List;
+              expect(outgoing.length, requests == 1 ? 2 : 1);
+              return http.Response(
+                  jsonEncode({
+                    'events': outgoing
+                        .where((e) => requests == 2 || e['id'] != deferred)
+                        .toList(),
+                    'deferredEventIds': requests == 1 ? [deferred] : [],
+                  }),
+                  200);
+            }));
+    expect(requests, 2);
+    expect(store.pending, isEmpty);
+    expect(store.learning.attempts, hasLength(2));
+  });
+
+  test('a dropped connection after 500 deferred events preserves the next page',
+      () async {
+    store
+      ..activeSessionId = null
+      ..baseUrl = 'https://test.invalid'
+      ..token = 'test-only-token'
+      ..questions = [
+        ...store.questions,
+        Question({'id': 'withdrawn'})
+      ];
+    await store.addMany([
+      for (var i = 0; i < 500; i++)
+        {'kind': 'note', 'questionId': 'withdrawn', 'value': '旧笔记 $i'},
+      {'kind': 'review', 'questionId': 'q1', 'value': submitted},
+    ]);
+    final current = store.pending.last;
+    final old = store.pending.take(500).toList();
+    var calls = 0;
+    await http.runWithClient(() async {
+      await expectLater(store.sync(), throwsException);
+      expect(store.pending, [current, ...old]);
+      expect(jsonDecode(disk[accountKey] as String)['pending'], store.pending);
+      await store.sync();
+    },
+        () => MockClient((request) async {
+              calls++;
+              final batch = jsonDecode(request.body)['events'] as List;
+              if (calls == 2) throw http.ClientException('offline');
+              if (calls == 3) expect(batch.first['id'], current);
+              return http.Response(
+                  jsonEncode({
+                    'events': [],
+                    'deferredEventIds': [
+                      for (final event in batch)
+                        if (event['id'] != current) event['id'],
+                    ],
+                  }),
+                  200);
+            }));
+    expect(store.pending, unorderedEquals(old));
+    expect(store.events.length, 501);
   });
 }

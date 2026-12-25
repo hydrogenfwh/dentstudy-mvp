@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dentstudy/app/shared.dart' as app;
+import 'package:dentstudy/features/profile/question_bank_import_help.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,18 @@ void main() {
     app.store.dailyNewLimit = 10;
     app.store.dailyReviewTarget = null;
     app.store.settingsUpdatedAt = '1970-01-01T00:00:00.000000Z';
+  });
+
+  test('AI prompt includes a complete importable template', () {
+    expect(importPrompt, contains(importExample));
+    expect(importPrompt, contains('questions.json'));
+    final prepared = app.store.prepareQuestionBankImport(importExample);
+    final bank = jsonDecode(prepared.content) as Map;
+    final item = (bank['questions'] as List).single as Map;
+    expect(item['subject'], '口腔修复学');
+    expect(item['options'][item['answer']], '选项一');
+    expect(item['reviewStatus'], 'draft');
+    expect(app.store.importedQuestions, isEmpty);
   });
 
   test('simple learner template expands into a valid private bank', () async {

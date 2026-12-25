@@ -40,6 +40,43 @@ class SessionExpired implements Exception {
   String toString() => '登录已过期，请重新登录。';
 }
 
+enum StudySyncResult { unknown, completed, failed, connectionFailed }
+
+// A review counts toward the daily limit even if its question is no longer
+// available. Keep the original event order for yesterday's practice.
+class _DailyReviews {
+  final List<Map<String, dynamic>> source;
+  final int length;
+  final String day;
+  final todayIds = <String>{};
+  final otherIds = <String>{};
+  final yesterdayIds = <String>{};
+  int attempts = 0;
+  late final int newCount = todayIds.difference(otherIds).length;
+
+  _DailyReviews(this.source, this.day) : length = source.length {
+    if (source.isEmpty) return;
+    final previous = DateTime.parse('${day}T00:00:00Z')
+        .subtract(const Duration(days: 1))
+        .toIso8601String()
+        .substring(0, 10);
+    for (final event in source) {
+      if (event['kind'] != 'review') continue;
+      final date = dayOf(DateTime.parse(event['at']));
+      if (date == day) attempts++;
+      // Historical rows without an ID cannot be grouped, but still count.
+      final id = event['questionId'];
+      if (id is! String) continue;
+      if (date == day) {
+        todayIds.add(id);
+      } else {
+        otherIds.add(id);
+        if (date == previous) yesterdayIds.add(id);
+      }
+    }
+  }
+}
+
 class StudyStore extends ChangeNotifier {
   static const maxQuestionBankBytes = 12 * 1024 * 1024;
   late SharedPreferences prefs;
@@ -141,15 +178,17 @@ class StudyStore extends ChangeNotifier {
   double customBackgroundScale = 1;
   double customBackgroundOpacity = .42;
   bool glassEnabled = false;
-  bool xiaochiEnabled = true;
+  bool xiaochiEnabled = false;
   String companionAppearance = 'dafeiyu';
   String dafeiyuVoiceMode = 'manual';
   String _companionAuthorScope = '';
   bool _companionAuthorAuthorized = false;
   Future<void>? _companionAccessRefresh;
   String _companionAccessRefreshScope = '';
-  String get _currentCompanionScope => '$userId:$token';
+  int _companionEpoch = 0;
+  String get _currentCompanionScope => '$_companionEpoch:$userId:$token';
   bool get canChatWithCompanion =>
+      xiaochiEnabled &&
       token.isNotEmpty &&
       userId != 'guest' &&
       _companionAuthorScope == _currentCompanionScope &&
@@ -166,6 +205,9 @@ class StudyStore extends ChangeNotifier {
   int? dailyReviewTarget;
   String settingsUpdatedAt = '1970-01-01T00:00:00.000000Z';
   bool syncing = false;
+  // Only a result for this session. Drafts and local-only questions are never
+  // covered by a successful sync, even when the event queue is empty.
+  StudySyncResult lastSyncResult = StudySyncResult.unknown;
   bool deletingAccount = false;
   static const _deletedAccountCleanupKey = 'deletedAccountCleanup';
   String syncMessage = '离线学习 · 记录保存在本机';
@@ -213,33 +255,29 @@ class StudyStore extends ChangeNotifier {
   // Review-first is account-wide, including questions from other exam tracks.
   List<Question> get due => learning.due(questions, DateTime.now());
   String get today => dayOf(DateTime.now());
-  Set<String> get learnedBeforeToday {
-    final result = <String>{};
-    for (final event in events) {
-      if (event['kind'] == 'review' &&
-          dayOf(DateTime.parse(event['at'])) != today) {
-        result.add(event['questionId'] as String);
-      }
+  // Event writes, including remote merges and account changes, replace the
+  // list. Check length for appended events and the Beijing date for rollover.
+  _DailyReviews? _dailyReviews;
+  _DailyReviews get _reviews {
+    final current = _dailyReviews;
+    final day = today;
+    if (current != null &&
+        identical(current.source, events) &&
+        current.length == events.length &&
+        current.day == day) {
+      return current;
     }
-    return result;
+    return _dailyReviews = _DailyReviews(events, day);
   }
 
-  Set<String> get answeredToday => events
-      .where((event) =>
-          event['kind'] == 'review' &&
-          dayOf(DateTime.parse(event['at'])) == today)
-      .map((event) => event['questionId'] as String)
-      .toSet();
-  int get todayNewCount =>
-      answeredToday.where((id) => !learnedBeforeToday.contains(id)).length;
-  int get todayReviewCount =>
-      answeredToday.where(learnedBeforeToday.contains).length;
+  Set<String> get learnedBeforeToday => _reviews.otherIds.toSet();
+  Set<String> get answeredToday => _reviews.todayIds.toSet();
+  List<Question> get yesterdayQuestions =>
+      resolveQuestions(_reviews.yesterdayIds);
+  int get todayNewCount => _reviews.newCount;
+  int get todayReviewCount => _reviews.todayIds.length - _reviews.newCount;
   int get dailyPracticeLimit => 200;
-  int get todayPracticeCount => events
-      .where((event) =>
-          event['kind'] == 'review' &&
-          dayOf(DateTime.parse(event['at'])) == today)
-      .length;
+  int get todayPracticeCount => _reviews.attempts;
   int get remainingPractice {
     final limit = dailyPracticeLimit;
     return (limit - todayPracticeCount).clamp(0, limit);
@@ -267,6 +305,25 @@ class StudyStore extends ChangeNotifier {
   }
 
   Future<void> init() async {
+    const bankAsset = String.fromEnvironment('QUESTION_BANK_ASSET',
+        defaultValue: 'assets/all_questions.json');
+    // Read the app asset while restoring local settings. Only merge the
+    // account's own imports once the session has been established.
+    late String raw;
+    await Future.wait<void>([
+      rootBundle.loadString(bankAsset).then<void>((value) { raw = value; }),
+      _restorePreferences(),
+    ]);
+    final bank = jsonDecode(raw)['questions'] as List;
+    _bundledQuestions = {
+      for (final row in bank)
+        row['id'] as String: Question(row as Map<String, dynamic>),
+    };
+    _loadAccount();
+    await _restoreQuestionCache();
+  }
+
+  Future<void> _restorePreferences() async {
     prefs = await SharedPreferences.getInstance();
     languageCode = prefs.getString('appLanguage') == 'en' ? 'en' : 'zh';
     setAppLanguage(languageCode);
@@ -331,17 +388,6 @@ class StudyStore extends ChangeNotifier {
       await prefs.remove('customBackgroundOpacity');
     }
     glassEnabled = prefs.getBool('glassEnabled') ?? false;
-    const bankAsset = String.fromEnvironment('QUESTION_BANK_ASSET',
-        defaultValue: 'assets/all_questions.json');
-    final raw = await rootBundle.loadString(bankAsset);
-    questions = (jsonDecode(raw)['questions'] as List)
-        .map((q) => Question(Map<String, dynamic>.from(q)))
-        .toList();
-    _bundledQuestions = {
-      for (final question in questions) question.id: question
-    };
-    _loadAccount();
-    await _restoreQuestionCache();
   }
 
   List<Question> _readQuestionCache(String? content) {
@@ -449,7 +495,12 @@ class StudyStore extends ChangeNotifier {
     } catch (_) {
       // The bundled bank and scoped imports are still available in memory.
     }
-    _setPublicQuestions([..._bundledQuestions.values, ...overrides]);
+    if (overrides.isEmpty) {
+      _publicQuestions = _bundledQuestions.values.toList(growable: false);
+      _applyImportedQuestions();
+    } else {
+      _setPublicQuestions([..._bundledQuestions.values, ...overrides]);
+    }
   }
 
   Future<void> _writeQuestionCache(String key, List<Question> questions) async {
@@ -476,6 +527,10 @@ class StudyStore extends ChangeNotifier {
           in _readQuestionCache(prefs.getString(_importedQuestionBankKey)))
         question.id: question,
     };
+    if (imports.isEmpty && _publicQuestions != null) {
+      questions = _publicQuestions!;
+      return;
+    }
     importedQuestionIds.addAll(imports.keys);
     questions = {
       for (final question in _publicQuestions ?? questions)
@@ -485,6 +540,8 @@ class StudyStore extends ChangeNotifier {
   }
 
   void _loadAccount() {
+    _dailyReviews = null;
+    lastSyncResult = StudySyncResult.unknown;
     final data = jsonDecode(
         prefs.getString('account:$userId') ?? '{"events":[],"pending":[]}');
     events = (data['events'] as List? ?? const [])
@@ -532,7 +589,8 @@ class StudyStore extends ChangeNotifier {
     importedQuestionIds =
         (prefs.getStringList(_importedQuestionIdsKey) ?? <String>[]).toSet();
     lastImportedBankName = prefs.getString(_lastImportedBankNameKey);
-    xiaochiEnabled = prefs.getBool(_xiaochiEnabledKey) ?? true;
+    // An absent or invalid local preference never opts a learner in.
+    xiaochiEnabled = prefs.get(_xiaochiEnabledKey) == true;
     final savedCompanion = prefs.getString(_companionAppearanceKey);
     companionAppearance =
         _companionAppearances.contains(savedCompanion) && (kIsWeb || savedCompanion != 'livliv-preview')
@@ -774,18 +832,23 @@ class StudyStore extends ChangeNotifier {
   /// 不参与学习事件同步，也不会影响题库或历史作答。
   Future<void> setXiaochiEnabled(bool value) async {
     if (xiaochiEnabled == value) return;
+    final key = _xiaochiEnabledKey;
+    _companionEpoch++;
+    _companionAuthorAuthorized = false;
     xiaochiEnabled = value;
     // Repaint first. A preference write can take a visible moment in Safari,
     // and the companion should respond to the switch instantly.
     notifyListeners();
-    await prefs.setBool(_xiaochiEnabledKey, value);
+    await prefs.setBool(key, value);
   }
 
   Future<void> setXiaochiPosition(double x, double y) async {
     xiaochiPositionX = x.clamp(0, 1).toDouble();
     xiaochiPositionY = y.clamp(0, 1).toDouble();
+    final yKey = _xiaochiPositionYKey;
+    final savedY = xiaochiPositionY!;
     await prefs.setDouble(_xiaochiPositionXKey, xiaochiPositionX!);
-    await prefs.setDouble(_xiaochiPositionYKey, xiaochiPositionY!);
+    await prefs.setDouble(yKey, savedY);
   }
 
   /// Cosmetic, local-only preference. Never switches AI provider or permissions.
@@ -794,9 +857,10 @@ class StudyStore extends ChangeNotifier {
       throw ArgumentError.value(value, 'value', '不支持的搭子形象');
     }
     if (companionAppearance == value) return;
+    final key = _companionAppearanceKey;
     companionAppearance = value;
     notifyListeners();
-    await prefs.setString(_companionAppearanceKey, value);
+    await prefs.setString(key, value);
   }
 
   Future<void> setDafeiyuVoiceMode(String value) async {
@@ -804,9 +868,10 @@ class StudyStore extends ChangeNotifier {
       throw ArgumentError.value(value, 'value', '不支持的语音模式');
     }
     if (dafeiyuVoiceMode == value) return;
+    final key = _dafeiyuVoiceModeKey;
     dafeiyuVoiceMode = value;
     notifyListeners();
-    await prefs.setString(_dafeiyuVoiceModeKey, value);
+    await prefs.setString(key, value);
   }
 
   Future<bool> claimXiaochiGreeting() async {
@@ -955,6 +1020,8 @@ class StudyStore extends ChangeNotifier {
     });
   }
 
+  static const _forgotPasswordPath = '/v1/auth/forgot-password';
+
   Future<Map<String, dynamic>> request(String path,
       [Map<String, dynamic>? data,
       Duration timeout = const Duration(seconds: 15),
@@ -972,9 +1039,10 @@ class StudyStore extends ChangeNotifier {
       throw Exception('请输入有效的 API 地址');
     if (kReleaseMode && uri.scheme != 'https' && !relativeBase)
       throw Exception('发行版本必须使用 HTTPS 服务');
+    final sendSession = token.isNotEmpty && path != _forgotPasswordPath;
     final headers = {
       'Content-Type': 'application/json',
-      if (token.isNotEmpty) 'Authorization': 'Bearer $token'
+      if (sendSession) 'Authorization': 'Bearer $token'
     };
     final requestToken = token;
     final response = await (data == null
@@ -989,11 +1057,12 @@ class StudyStore extends ChangeNotifier {
     // Other routes also use 401 for wrong passwords and restricted features.
     // Only a rejected bearer may suspend this account's network session.
     if (response.statusCode == 401 &&
-        requestToken.isNotEmpty &&
+        sendSession &&
         ((path == '/v1/profile' && data == null) ||
             body['error'] == '请先登录，或登录已过期')) {
       final fingerprint = _sessionFingerprint(requestToken);
       token = '';
+      lastSyncResult = StudySyncResult.unknown;
       syncMessage = '登录已过期，学习记录保存在本机。';
       notifyListeners();
       // Keep drafts and pending writes in their owner's scope. An older tab
@@ -1068,6 +1137,12 @@ class StudyStore extends ChangeNotifier {
     return result;
   }
 
+  Future<void> requestPasswordReset(String address) async {
+    final result = await request(
+        _forgotPasswordPath, {'email': address.trim().toLowerCase()});
+    if (result['ok'] != true) throw Exception('重置邮件请求未成功');
+  }
+
   Future<void> login(String account, String password, bool register) async {
     if (deletingAccount) throw Exception('正在删除账号，请稍候');
     if (syncing) throw Exception('请等待当前同步完成');
@@ -1087,7 +1162,7 @@ class StudyStore extends ChangeNotifier {
     await prefs.setString('email', nextEmail);
     await prefs.setString('userId', nextUserId);
     await _switchAccount(nextUserId, nextEmail, nextToken);
-    await refreshCompanionAccess();
+    if (xiaochiEnabled) await refreshCompanionAccess();
     try {
       await sync();
     } catch (_) {
@@ -1126,12 +1201,15 @@ class StudyStore extends ChangeNotifier {
           .where((question) => !importedQuestionIds.contains(question.id))
           .toList();
       _accountGeneration++;
+      _companionEpoch++;
+      _companionAuthorAuthorized = false;
       userId = nextUserId;
       email = nextEmail;
       token = nextToken;
       activeSessionId = null;
       _loadAccount();
       _applyImportedQuestions();
+      notifyListeners();
     });
     _writeQueue = change.catchError((_) {});
     return change;
@@ -1227,6 +1305,9 @@ class StudyStore extends ChangeNotifier {
 
   Future<void> sync() async {
     if (token.isEmpty || syncing || deletingAccount) return;
+    final session = _accountGeneration;
+    final credential = token;
+    bool sameSession() => session == _accountGeneration && token == credential;
     syncing = true;
     notifyListeners();
     try {
@@ -1237,16 +1318,26 @@ class StudyStore extends ChangeNotifier {
           .where((question) => !isLocalOnlyQuestionId(question.id))
           .map((question) => question.id)
           .toSet();
+      final deferred = <String>{};
       List<Map<String, dynamic>> nextBatch() {
         final uploadable = {
           for (final event in events)
             if (publicIds.contains(event['questionId'])) event['id']: event,
         };
-        return pending
-            .map((id) => uploadable[id])
-            .whereType<Map<String, dynamic>>()
-            .take(500)
-            .toList();
+        final batch = <Map<String, dynamic>>[];
+        // Leave room for mode/settings in the server's 2,000,000-byte body.
+        // An offline queue of Chinese notes can hit that limit before 500 rows.
+        var bytes = 0;
+        for (final id in pending) {
+          final event = uploadable[id];
+          if (event == null || deferred.contains(id)) continue;
+          final length = utf8.encode(jsonEncode(event)).length + 1;
+          if (batch.isNotEmpty && bytes + length > 1999000) break;
+          batch.add(event);
+          bytes += length;
+          if (batch.length == 500) break;
+        }
+        return batch;
       }
 
       var outgoing = nextBatch();
@@ -1256,7 +1347,12 @@ class StudyStore extends ChangeNotifier {
           'mode': mode,
           'events': outgoing,
           'settings': settingsPayload,
+          'deferMissingQuestions': true,
         });
+        final unavailable = Set<String>.from(result['deferredEventIds'] ?? const [])
+          ..retainAll(ids);
+        deferred.addAll(unavailable);
+        ids.removeAll(unavailable);
         final remote =
             (result['events'] as List).map((e) => Map<String, dynamic>.from(e));
         await _save(() {
@@ -1265,7 +1361,13 @@ class StudyStore extends ChangeNotifier {
             merged[e['id'] as String] = e;
           }
           events = merged.values.toList();
-          pending = pending.where((id) => !ids.contains(id)).toList();
+          // If the next request goes offline, resume with the untried events
+          // before retrying the same page of withdrawn questions.
+          pending = [
+            for (final id in pending)
+              if (!ids.contains(id) && !unavailable.contains(id)) id,
+            ...pending.where(unavailable.contains),
+          ];
           final remoteSettings = result['settings'];
           if (remoteSettings is Map &&
               (remoteSettings['updatedAt'] as String)
@@ -1278,10 +1380,17 @@ class StudyStore extends ChangeNotifier {
         });
         outgoing = nextBatch();
       } while (outgoing.isNotEmpty);
+      if (!sameSession()) return;
+      lastSyncResult = StudySyncResult.completed;
       syncMessage = '已同步 · ${dayOf(DateTime.now())}'
           '${pending.isEmpty ? '' : ' · ${pending.length} 条记录暂留本机'}';
     } catch (e) {
-      if (!needsSignIn) syncMessage = '同步未完成，记录已保留：$e';
+      if (sameSession()) {
+        lastSyncResult = e is http.ClientException
+            ? StudySyncResult.connectionFailed
+            : StudySyncResult.failed;
+        syncMessage = '同步未完成，记录已保留：$e';
+      }
       rethrow;
     } finally {
       syncing = false;
@@ -1470,7 +1579,7 @@ class StudyStore extends ChangeNotifier {
     final scope = _currentCompanionScope;
     final result =
         await request('/v1/profile', null, const Duration(seconds: 10));
-    if (scope == _currentCompanionScope) {
+    if (xiaochiEnabled && scope == _currentCompanionScope) {
       final before = canChatWithCompanion;
       _companionAuthorScope = scope;
       _companionAuthorAuthorized = result['isAdmin'] == true;
@@ -1481,7 +1590,9 @@ class StudyStore extends ChangeNotifier {
 
   /// Server-confirmed, in-memory capability; never trust email or preferences.
   Future<void> refreshCompanionAccess() {
-    if (token.isEmpty || userId == 'guest') return Future<void>.value();
+    if (!xiaochiEnabled || token.isEmpty || userId == 'guest') {
+      return Future<void>.value();
+    }
     final scope = _currentCompanionScope;
     if (_companionAccessRefreshScope == scope &&
         _companionAccessRefresh != null) {
@@ -1541,10 +1652,11 @@ class StudyStore extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> createAlipayCheckout(String planId,
-      {bool mobileWeb = false}) async {
+      {required int expectedPriceFen, bool mobileWeb = false}) async {
     if (token.isEmpty) throw Exception('请先登录后再开通会员');
     return request('/v1/payments/alipay/checkout', {
       'planId': planId,
+      'expectedPriceFen': expectedPriceFen,
       // This only chooses Alipay's browser-facing cashier product. The
       // server still fixes the amount, plan, order ownership and signature.
       'checkoutMode': mobileWeb ? 'mobile_web' : 'desktop',
@@ -1905,7 +2017,7 @@ Map<String, dynamic> _normalizeImportedBank(String content) {
   try {
     decoded = jsonDecode(content.replaceFirst('\uFEFF', ''));
   } on FormatException {
-    throw Exception('文件不是有效 JSON，请从模板复制后再填写');
+    throw Exception('文件不是有效 JSON，请让 AI 检查格式并重新导出 .json 文件');
   }
   final Map<String, dynamic> bank;
   if (decoded is List) {

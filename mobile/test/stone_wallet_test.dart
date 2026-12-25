@@ -37,9 +37,9 @@ Map<String, dynamic> wallet({bool open = false, int balance = 400}) => {
         {
           'id': 'month',
           'name': '月卡',
-          'priceFen': 690,
-          'displayPrice': '6.90',
-          'description': '每月 ¥6.9，手动续费，不自动扣款'
+          'priceFen': 1590,
+          'displayPrice': '15.90',
+          'description': '每月 ¥15.90，手动续费，不自动扣款'
         }
       ],
     };
@@ -247,14 +247,14 @@ void main() {
     await http.runWithClient(() async {
       await tester.pumpWidget(const MaterialApp(home: StoneVipPage()));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('月卡 · ¥6.90'));
+      await tester.tap(find.text('月卡 · ¥15.90'));
       await tester.pumpAndSettle();
-      expect(find.text('羟基磷灰石支付 · 345 颗'), findsOneWidget);
-      await tester.ensureVisible(find.text('使用 345 颗兑换'));
+      expect(find.text('羟基磷灰石支付 · 795 颗'), findsOneWidget);
+      await tester.ensureVisible(find.text('使用 795 颗兑换'));
       expect(
           tester
               .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, '使用 345 颗兑换'))
+                  find.widgetWithText(FilledButton, '使用 795 颗兑换'))
               .onPressed,
           isNull);
       await tester.ensureVisible(find.text('组合支付 · 石头 + 支付宝'));
@@ -263,7 +263,7 @@ void main() {
       await tester.ensureVisible(find.byType(TextField));
       await tester.enterText(find.byType(TextField), '123');
       await tester.pumpAndSettle();
-      expect(find.text('抵扣 ¥2.46，还需支付宝支付 ¥4.44'), findsOneWidget);
+      expect(find.text('抵扣 ¥2.46，还需支付宝支付 ¥13.44'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, () => MockClient((_) async => response(wallet())));
   });
@@ -310,8 +310,8 @@ void main() {
       ..baseUrl = 'https://stones-test.invalid';
     final keys = <String>[];
     await http.runWithClient(() async {
-      await expectLater(local.redeemStones('month', 690), throwsException);
-      await local.redeemStones('month', 690);
+      await expectLater(local.redeemStones('month', 1590), throwsException);
+      await local.redeemStones('month', 1590);
       expect(keys.length, 2);
       expect(keys[0], keys[1]);
       expect(local.prefs.getString('stoneRedemption:stone-user:month'), isNull);
@@ -319,7 +319,7 @@ void main() {
         () => MockClient((req) async {
               keys.add(jsonDecode(req.body)['requestKey'] as String);
               if (keys.length == 1) throw Exception('lost response');
-              return response({'orderId': 'ST-test', 'stones': 345});
+              return response({'orderId': 'ST-test', 'stones': 795});
             }));
   });
 

@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import '../../app/shared.dart';
 import 'school_library.dart';
 
+String get _vipNotice => usesEnglish
+    ? 'The latest three years are free. Other papers require VIP.'
+    : '近三年真题免费，其他真题需 VIP。';
+
 class SchoolLibraryPage extends StatefulWidget {
   final Future<SchoolLibrary> Function()? loader;
   const SchoolLibraryPage({super.key, this.loader});
@@ -42,15 +46,30 @@ class _SchoolLibraryPageState extends State<SchoolLibraryPage> {
             }
             final schools = snapshot.data!.schools;
             return PageBody(children: [
-              heading('考研 · 按学校分类', sub: tr('${schools.length} 所院校 · 按学校查找真题与资料')),
-              if (schools.isEmpty) Text(tr('院校资料正在整理中。')),
+              heading('考研 · 按学校分类',
+                  sub: tr('${schools.length} 所院校 · 按学校查找真题与资料')),
+              if (schools.isEmpty)
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: pill(usesEnglish
+                        ? 'Past exam questions are being updated.'
+                        : '学校真题正在更新中')),
+              if (schools
+                  .any((s) => s.documents.any((d) => d.locked && d.readable)))
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: pill(_vipNotice))),
               for (final school in schools)
                 studyCard(
                     child: ListTile(
                         key: ValueKey('school-${school.id}'),
                         leading: Icon(Icons.school_outlined, color: teal),
                         title: Text(tr(school.name)),
-                        subtitle: Text('${tr(school.recalledTitle)} · ${tr('资料包')}'),
+                        subtitle: Text(school.sections
+                            .map((section) => tr(school.sectionTitle(section)))
+                            .join(' · ')),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.push(
                             context,
@@ -69,7 +88,7 @@ class SchoolHomePage extends StatelessWidget {
       appBar: AppBar(title: Text(tr(school.name))),
       body: PageBody(children: [
         heading(tr(school.name), sub: '考研资料'),
-        for (final section in const ['recalled', 'materials'])
+        for (final section in school.sections)
           studyCard(
               child: ListTile(
                   key: ValueKey('school-section-$section'),
@@ -108,6 +127,19 @@ class SchoolSectionPage extends StatefulWidget {
 }
 
 class _SchoolSectionPageState extends State<SchoolSectionPage> {
+  late final documents = widget.school.forSection(widget.section);
+  late final searchable = documents
+      .where((d) =>
+          !d.locked && (d.continuousQuestions || widget.section == 'materials'))
+      .toList();
+  bool get searchPapers =>
+      widget.section == 'recalled' && searchable.isNotEmpty;
+  // Year prefixes can be resolved from the catalogue without fetching bodies.
+  bool get searchBody =>
+      searchPapers &&
+      query.isNotEmpty &&
+      !RegExp(r'^(?:2|20\d{0,2}年?)$').hasMatch(query);
+
   String query = '';
   bool searching = false;
   String? searchError;
@@ -117,10 +149,11 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
     setState(() {
       query = value.trim();
       searchError = null;
-      searching = widget.section == 'materials' && query.isNotEmpty;
+      searching =
+          (widget.section == 'materials' && query.isNotEmpty) || searchBody;
     });
     if (!searching) return;
-    widget.school.loadBodies().timeout(const Duration(seconds: 25)).then((_) {
+    loadSchoolBodies(searchable).timeout(const Duration(seconds: 25)).then((_) {
       if (mounted && version == searchVersion) {
         setState(() => searching = false);
       }
@@ -128,7 +161,7 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
       if (mounted && version == searchVersion) {
         setState(() {
           searching = false;
-          searchError = '正文搜索暂未完成，请重试；科目目录仍可使用。';
+          searchError = '正文搜索暂未完成，目录仍可使用。';
         });
       }
     });
@@ -136,18 +169,25 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final documents = widget.school.forSection(widget.section);
+    final needle = query.toLowerCase();
+    final includeText = searchBody;
     final matches = documents
         .where((d) => (query.isEmpty ||
             '${d.title} ${d.subject} ${d.sourceFiles.join(' ')}'
                 .toLowerCase()
-                .contains(query.toLowerCase())))
+                .contains(needle) ||
+            (includeText &&
+                !d.locked &&
+                d.continuousQuestions &&
+                d.text.toLowerCase().contains(needle))))
         .toList();
     final materials = widget.section == 'materials';
-    final bundles =
-        widget.school.materialBundles.where((b) => b.matches(query)).toList();
+    final bundles = materials
+        ? widget.school.materialBundles.where((b) => b.matches(query)).toList()
+        : const <SchoolMaterialBundle>[];
     return Scaffold(
-        appBar: AppBar(title: Text(tr(widget.school.sectionTitle(widget.section)))),
+        appBar:
+            AppBar(title: Text(tr(widget.school.sectionTitle(widget.section)))),
         body: PageBody(
             key: PageStorageKey('school:${widget.school.id}:${widget.section}'),
             children: [
@@ -159,7 +199,13 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
                   key: const ValueKey('school-document-search'),
                   decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.search),
-                      hintText: materials ? '搜索科目、题目或答案关键词' : '搜索资料名称或科目'),
+                      hintText: materials
+                          ? '搜索科目、题目或答案关键词'
+                          : searchPapers
+                              ? (usesEnglish
+                                  ? 'Search by year or keyword'
+                                  : '搜索年份或真题关键词')
+                              : '搜索资料名称或科目'),
                   onChanged: _search),
               const SizedBox(height: 14),
               if (searching) ...[
@@ -187,7 +233,8 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
                                   builder: (_) =>
                                       SchoolBundlePage(bundle: bundle))))),
               ] else ...[
-                if (matches.isEmpty) Text('暂时没有匹配的资料。'),
+                if (matches.isEmpty && !searching && searchError == null)
+                  Text('暂时没有匹配的资料。'),
                 for (final document in matches)
                   studyCard(
                       child: ListTile(
@@ -195,19 +242,39 @@ class _SchoolSectionPageState extends State<SchoolSectionPage> {
                           title: Text(document.title),
                           subtitle: Text([
                             if (widget.section == 'recalled' &&
-                                document.claimedYears.isNotEmpty)
+                                document.claimedYears.isNotEmpty &&
+                                !document.continuousQuestions)
                               '${document.claimedYears.join('、')} 年${document.sourceLabel == '真题' ? '' : ' · 原资料标注'}',
                             if (document.courseSupplement) '本科课程补充',
                             document.statusLabel,
-                            document.readable ? '可阅读原文' : '文字整理中',
+                            if (document.sourceAnswersReviewed)
+                              usesEnglish ? 'Reference answers' : '含参考答案',
+                            if (!document.readable)
+                              '文字整理中'
+                            else if (!document.locked)
+                              '可阅读原文',
                           ].join(' · ')),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => SchoolDocumentPage(
-                                      document: document,
-                                      school: widget.school))))),
+                          trailing: !document.locked
+                              ? const Icon(Icons.chevron_right)
+                              : document.readable
+                                  ? pill('VIP')
+                                  : null,
+                          onTap: () {
+                            if (document.locked) {
+                              message(
+                                  context,
+                                  document.readable
+                                      ? _vipNotice
+                                      : '这份资料仍在整理中，暂时无法阅读。');
+                              return;
+                            }
+                            Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => SchoolDocumentPage(
+                                        document: document,
+                                        school: widget.school)));
+                          })),
               ],
             ]));
   }
@@ -262,15 +329,16 @@ class SchoolReadingLoader extends StatefulWidget {
 }
 
 class _SchoolReadingLoaderState extends State<SchoolReadingLoader> {
-  late Future<void> future;
-  @override
-  void initState() {
-    super.initState();
-    future = loadSchoolBodies(widget.documents);
-  }
+  // Only start a request after checking access and the in-memory cache.
+  late Future<void> future = loadSchoolBodies(widget.documents);
 
   @override
   Widget build(BuildContext context) {
+    if (widget.documents.any((d) => d.locked)) {
+      return Scaffold(
+          appBar: AppBar(title: Text(widget.title)),
+          body: PageBody(children: [Text(_vipNotice)]));
+    }
     if (widget.documents.every((d) => d.bodyLoaded))
       return widget.builder(context);
     return FutureBuilder<void>(
@@ -370,7 +438,8 @@ class _SchoolMergedReadingBody extends StatelessWidget {
                                         CrossAxisAlignment.start,
                                     children: [
                                       heading(group.title,
-                                          sub: '${tr(bundle.subject)} · ${tr('合并阅读')}'),
+                                          sub:
+                                              '${tr(bundle.subject)} · ${tr('合并阅读')}'),
                                       box(Text(group.documents.every(
                                               (d) => d.sourceLabel.isNotEmpty)
                                           ? '来源：${group.documents.map((d) => d.sourceLabel).toSet().join('、')}。主观题不自动判分。'
@@ -463,7 +532,8 @@ class _SchoolDocumentBody extends StatelessWidget {
                                           ? '已收录原资料答案；明确配对的答案直接附在题目下方。主观题不自动判分。'
                                           : '资料原文预览；回忆题、笔记及答案尚未逐题核验，不作为已审核的标准答案。')),
                                   if (document.sourceAnswersReviewed &&
-                                      school != null)
+                                      school != null &&
+                                      school!.materialBundles.isNotEmpty)
                                     TextButton.icon(
                                         key: const ValueKey(
                                             'school-answer-packs'),

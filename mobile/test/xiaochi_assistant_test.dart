@@ -10,6 +10,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> authorize(StudyStore store) async {
+    await store.setXiaochiEnabled(true);
     store.userId = 'author-fixture';
     await http.runWithClient(() => store.refreshCompanionAccess(),
         () => MockClient((_) async => http.Response('{"isAdmin":true}', 200)));
@@ -48,6 +49,7 @@ void main() {
   test('小齿开关先通知界面，再写入本机偏好', () async {
     final store = StudyStore();
     await store.init();
+    await store.setXiaochiEnabled(true);
     var notifications = 0;
     store.addListener(() => notifications++);
 
@@ -124,9 +126,7 @@ void main() {
     await store.init();
     store.baseUrl = 'https://xiaochi-test.invalid';
     store.token = 'offline-test-token';
-    store.userId = 'author-fixture';
-    await http.runWithClient(() => store.refreshCompanionAccess(),
-        () => MockClient((_) async => http.Response('{"isAdmin":true}', 200)));
+    await authorize(store);
     await store.setCompanionAppearance('dafeiyu');
     await http.runWithClient(() async {
       final reply =

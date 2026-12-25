@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f4f9f9">
+<meta name="description" content="温医大、浙大口腔考研免费七天复习计划。按八科 16 道口述自测和每天可用时间安排任务，支持本机打卡、复制和打印。">
+<title>口腔考研第一周 · 齿间 DentStudy</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23087f78'/%3E%3Cpath d='M6 11 Q11 8 15 11V21Q10 18 6 21ZM17 11V21Q22 18 26 21V11Q22 8 17 11Z' fill='white'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142f33;--sub:#526b70;--teal:#066e66;--solid:#08776e;--soft:#e1f4ef;--line:#dbe7e5;--faint:#f0f5f5;--panel:#fff;--page:#f4f9f9;--warm:#945309;--warmbg:#fff0d9;--shadow:0 4px 15px #173f3c04;--rad:20px}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e4f1f1;--sub:#a8c1c3;--teal:#7ae1ce;--solid:#096f65;--line:#31484b;--soft:#193f40;--faint:#1e3539;--panel:#14292d;--page:#0d1e22;--warm:#ffd294;--warmbg:#513819}}
+body{margin:0;font:1rem/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--page);-webkit-text-size-adjust:100%}
+button,input,textarea{font:inherit;color:inherit}button,a,label,summary{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+[hidden]{display:none!important}h1,h2,p,fieldset,ol{padding:0;margin:0}a{text-decoration:none;color:var(--teal)}
+button{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:46px;border:1px solid var(--line);border-radius:12px;padding:8px 15px;background:var(--panel);font-size:.94rem;font-weight:600}
+button:active{transform:translateY(1px)}button:hover{border-color:var(--teal)}:focus-visible,input:focus-visible+span{outline:3px solid #da9021;outline-offset:2px}h1:focus{outline:none}
+svg{display:block;flex-shrink:0}.icon{height:1.22em;width:1.22em;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+main{width:min(1060px,92%);margin:auto;padding-bottom:max(30px,env(safe-area-inset-bottom))}header,.brand,header>a,.between,.actions,.subhead,footer{display:flex;align-items:center;gap:10px}header,.between,footer{justify-content:space-between}
+header{min-height:76px;border-bottom:1px solid var(--line)}
+.brand{font-size:1.21rem;font-weight:730;letter-spacing:.04em}.brand small{font-size:1.02rem;letter-spacing:0;color:var(--teal);font-weight:620}.brand img{width:35px;border-radius:10px}
+header>a{font-size:.94rem;gap:6px;min-height:44px;font-weight:550}
+.intro{display:flex;align-items:center;justify-content:space-between;padding:24px 0;position:relative}
+h1{font-size:clamp(2rem,3.4vw,2.63rem);line-height:1.3;font-weight:740;letter-spacing:-.035em}
+.intro p{margin-top:8px;color:var(--sub)}.art{width:218px;height:110px;margin-right:20px}
+.columns{display:grid;grid-template-columns:36% 1fr;gap:22px;align-items:start}
+.card{background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:var(--rad);padding:24px}
+.side{display:grid;gap:18px}.subhead{gap:9px;font-size:1.08rem;font-weight:650}.subhead svg{color:var(--teal)}
+.choice{position:relative;display:block;flex:1;min-width:0}.choice input,.task input,.sr{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}
+.choice span{display:flex;justify-content:center;align-items:center;text-align:center;font-weight:500;min-height:44px;border-radius:9px;font-size:.93rem;padding:3px 2px;color:var(--sub);line-height:1.22}
+.choice input:checked+span{color:var(--teal);background:var(--soft);font-weight:650}
+.picker{display:flex;gap:7px;margin-top:13px}.picker span{border:1px solid var(--line);min-height:49px;font-size:1rem}
+.picker :checked+span{border:1.5px solid var(--teal)}.picker+.subhead{margin-top:22px}
+#minutes span{gap:4px}#minutes b{font-size:1.14rem;font-weight:640;font-variant-numeric:tabular-nums}
+.muted,details,footer,.tip{font-size:.89rem;color:var(--sub)}
+#timing{margin-top:13px;font-size:.89rem;line-height:1.7}
+.rank{background:var(--soft);border-color:transparent;box-shadow:none}
+.rank h2{font-size:1.1rem}.rank ol{list-style:none;display:grid;gap:9px;margin:14px 0}
+.rank li{display:flex;align-items:center;gap:10px;font-weight:560}
+.rank li span{display:grid;place-items:center;color:var(--teal);background:var(--panel);width:24px;height:24px;border-radius:50%;font-size:.86rem;font-weight:650}
+.rank li:first-child span{background:var(--solid);color:#fff}
+summary{text-decoration:underline;text-decoration-style:dotted;text-underline-offset:4px;color:var(--teal);width:fit-content;padding:7px 0}
+details p{padding:6px 0}.assess{padding:23px 26px}
+h2{font-size:1.28rem;font-weight:670;line-height:1.4}.assess>.muted{margin:4px 0 13px}
+.row{display:grid;grid-template-columns: minmax(0,1fr) 54%;align-items:center;gap:6px;min-height:61px;border-top:1px solid var(--line)}
+.subject{font-weight:550}.subject small{display:block;color:var(--sub);font-size:.81rem;font-weight:400;font-variant-numeric:tabular-nums}
+.levels{display:flex;gap:2px;background:var(--faint);padding:3px;border-radius:11px}
+.levels span{min-height:39px;font-size:.89rem}
+.levels input:checked+span{box-shadow:inset 0 0 0 1.4px var(--teal);background:var(--soft);color:var(--teal)}
+.levels .choice:first-child :checked+span{color:var(--warm);background:var(--warmbg);box-shadow:inset 0 0 0 1.4px var(--warm)}
+.levels .choice:last-child :checked+span{background:var(--soft)}
+@media(hover:hover){.choice :not(:checked)+span:hover{color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}a:hover{text-decoration:underline}}
+.primary{background:var(--solid);border-color:var(--solid);color:white;min-height:50px;font-size:1.05rem;flex:1}.primary:hover{background:#06645d}.assess .actions{margin-top:16px}
+.tip{display:flex;gap:7px;align-items:center;margin-top:11px}.tip:empty{display:none}
+footer{font-size:.87rem;padding:20px 0;gap:14px;flex-wrap:wrap}footer a{white-space:nowrap}
+#warning{padding:10px 15px;color:var(--warm);background:var(--warmbg);margin-bottom:12px;border-radius:10px}
+#plan .intro{padding:27px 0}.overview h2{font-size:1.15rem}.overview strong{font-size:1.18rem;color:var(--teal);font-variant-numeric:tabular-nums}
+#segments{display:flex;gap:5px;margin:14px 0 20px}#segments i{height:7px;background:var(--line);border-radius:3px;flex:1}#segments i.on{background:var(--teal)}
+#reason{color:var(--sub);margin-bottom:18px}
+.timebox{display:flex;justify-content:space-around;gap:5px;padding:15px 5px;background:var(--soft);border-radius:12px}
+.timebox span{font-size:.88rem;text-align:center;color:var(--sub)}.timebox b{font-size:1.04rem;display:block;color:var(--teal)}
+.exports{margin-top:20px;display:grid;gap:9px}.exports button{min-width:0}
+.tasks{padding-top:10px;padding-bottom:10px}.task{position:relative;display:flex;align-items:flex-start;gap:14px;padding:16px 0}
+.task+.task{border-top:1px solid var(--line)}
+.tick{flex-shrink:0;display:grid;width:25px;height:25px;border-radius:8px;border:1.6px solid var(--sub);place-items:center;margin-top:1px}
+.tick svg{visibility:hidden;width:18px;height:18px;stroke-width:2.7}
+:checked+.tick{background:var(--solid);border-color:var(--solid);color:#fff}:checked+.tick svg{visibility:visible}
+:checked~.tasktext{opacity:.6}.tasktext{display:grid;gap:3px}.tasktext b{font-size:1.05rem;font-weight:630}.tasktext small{color:var(--teal);font-size:.91rem;font-weight:600}
+.tasktext span{color:var(--sub);font-size:.96rem}.feedback summary{font-size:1rem;font-weight:600;padding:0;text-decoration:none}
+.feedback p{margin-top:8px}.feedback .actions{margin-top:9px;flex-wrap:wrap}.feedback button{flex:1;padding:6px;font-size:.88rem}
+textarea{display:block;width:100%;margin-top:10px;height:155px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:9px;font-size:1rem}.print-only{display:none}
+@media(max-width:1020px){.columns{grid-template-columns:35% 1fr;gap:16px}.card{padding:18px}.row{grid-template-columns:1fr 53%}.picker{gap:5px}.picker span{font-size:.94rem}.art{margin-right:0}}
+@media(max-width:880px){.columns{display:flex;flex-direction:column;align-items:stretch;gap:15px}.side{display:contents}.rank{order:3}.feedback{order:4}.choices{display:grid;grid-template-columns:1.05fr 1fr;gap:0 20px}.choices .picker+.subhead{grid-column:2;grid-row:1;margin:0}.choices .picker{grid-row:2}#timing{grid-column:1/-1}.art{width:160px;height:auto}.overview{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}.overview .timebox{grid-area:1/2/4/3;align-self:center}.exports{grid-column:1/-1;display:flex;margin:4px 0 0}.exports button{flex:1}.overview #segments,.overview #reason{margin:0}.overview .muted{grid-column:1/-1}.overview textarea{grid-column:1/-1}}
+@media(max-width:620px){main{width:100%;padding-left:14px;padding-right:14px}header{min-height:61px}.brand{font-size:1.08rem;gap:7px}.brand img{width:30px;border-radius:8px}.brand small,header>a{font-size:.88rem}.intro,#plan .intro{padding:20px 2px}h1{font-size:1.8rem}.intro p{margin-top:6px;font-size:.92rem}.art{position:absolute;width:100px;top:8px;right:0}.intro>div>p{max-width:100%}#setup .intro p{margin-top:13px}.choices,.overview{display:block}.card{border-radius:16px;padding:16px}.columns{gap:12px}.picker{margin-top:9px;gap:8px}.picker span{min-height:45px}.choices .picker+.subhead{margin-top:15px}.subhead{font-size:1rem}#timing{margin-top:10px;font-size:.84rem}.row{min-height:62px;grid-template-columns:minmax(0,1fr) 58%;gap:5px}.subject{font-size:.94rem;line-height:1.25}.subject small{font-size:.78rem;margin-top:4px}.levels{gap:0;padding:2px}.levels span{font-size:.84rem;min-height:44px;padding:1px}h2{font-size:1.15rem}.assess>.muted{margin-bottom:10px;font-size:.87rem}.overview #segments{margin:9px 0 12px}.timebox{margin:12px 0}.exports{margin-top:10px}.exports button{font-size:.91rem;min-height:45px;padding:8px 3px;gap:5px}.task{gap:11px;padding:14px 0}.tasks{padding:2px 16px}.tasktext span{font-size:.94rem}.tasktext b{font-size:1rem}.intro button{flex-shrink:0;font-size:.88rem;padding:6px 12px;min-height:43px}footer{display:block;padding:15px 3px}footer a{display:inline-flex;margin-top:10px}.assess .actions{margin-top:10px}.muted{font-size:.87rem}.tip{font-size:.85rem}}
+@media(max-width:389px){.row{display:block;padding:9px 0}.subject{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.subject small{margin:0}.art{width:80px;top:12px}#timing{font-size:.81rem}.assess .actions{flex-wrap:wrap}.primary{font-size:1rem}}
+@media(max-width:349px){.art{display:none}.brand small{font-size:.79rem}h1{font-size:1.59rem}.exports{display:grid;grid-template-columns:1fr}#setup .intro p{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+@page{size:A4;margin:13mm 15mm}
+@media print{
+ :root{color-scheme:light;--ink:#152a2a;--sub:#314344;--teal:#075f58;--page:white;--panel:white;--soft:white;--line:#b8caca}
+ body{background:white;font-size:11pt}main{width:100%;margin:0;padding:0}
+ header,#setup,#warning,button,.actions,.feedback,.tip,footer,.exports,textarea,#segments,.art,.muted,#plan[hidden]{display:none!important}
+ .columns,.side,.overview,.card{display:block;padding:0;margin:0;background:white;box-shadow:none;border:0}
+ #plan .intro{padding:0 0 3mm}.intro p{font-size:11pt;margin:0}h1{font-size:20pt}
+ .overview .between{border-top:1.5pt solid var(--teal);padding-top:3mm}.overview h2,.overview strong{font-size:12pt}
+ .overview #reason{margin:2mm 0;font-size:10pt}.timebox{display:flex;justify-content:flex-start;align-items:baseline;gap:24px;padding:0;margin:0 0 3mm}.timebox b{display:inline;margin-left:5px;font-size:11pt}
+ .timebox span{font-size:10pt}.task,.task+.task{page-break-inside:avoid;break-inside:avoid;display:flex;gap:3mm;padding:5mm 0;border-top:1px solid var(--line)}
+ .tasktext{display:block}.tasktext small,.tasktext b{display:inline;font-size:11.8pt}.tasktext small{margin-right:3mm}.tasktext span{display:block;font-size:11pt;margin-top:1.6mm}.task :checked~.tasktext{opacity:1}
+ .task .tick{display:block;border:1.1pt solid black;border-radius:2pt;width:13pt;height:13pt;margin-top:2pt;background:white}.task .tick svg{stroke:black;height:11pt;width:11pt}
+ .print-only{display:flex;align-items:center;border-top:1px solid var(--line);padding-top:2mm;gap:4mm;break-inside:avoid;font-size:9.5pt;color:#354847}.print-only svg{width:24mm;height:24mm}.print-only b{display:block;font-size:10.8pt;color:var(--ink)}
+}
+/* Two independent recall prompts per subject. */
+.assess{min-width:0;padding-top:0}
+.assess-head{position:sticky;top:0;z-index:2;background:var(--panel);padding:16px 0 10px}
+.assess-head h2{font-size:1.15rem}
+#progress{color:var(--teal);font-size:.96rem;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+#jump{min-height:42px;padding:6px 10px;font-size:.87rem;color:var(--teal);background:var(--soft);border-color:transparent;white-space:nowrap}
+#track{height:5px;background:var(--faint);border-radius:5px;overflow:hidden;margin-top:8px}
+#fill{display:block;height:100%;background:var(--teal);width:0}
+.assess .muted{line-height:1.55;margin:0 0 8px}
+.assess .row{display:block;padding:13px 0 15px;scroll-margin-top:96px}
+.assess .subject{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:0;font-weight:680;color:var(--teal);font-size:1rem}
+.subject small{margin:0;line-height:1.3}
+.question{display:grid;grid-template-columns:minmax(0,1fr) 49%;gap:12px;align-items:center;margin-top:10px;scroll-margin-top:100px}
+.question p{font-size:.96rem;line-height:1.5}
+.number{display:inline-block;min-width:1.35em;font-size:.82rem;color:var(--sub);font-weight:650}
+.question .levels{gap:0}
+.question .levels span{min-height:44px}
+#build:disabled{cursor:default;background:var(--faint);color:var(--sub);border-color:var(--line)}
+#build{min-width:9em}
+#setup .side,#setup .choices{min-width:0}
+#history{grid-column:1/-1;min-width:0;max-width:100%;margin:12px 0 5px;color:var(--sub);font-size:.9rem}
+#history select{font:inherit;color:var(--ink);background:var(--panel);border-radius:8px;border:1px solid var(--line);width:100%;padding:8px 5px;min-height:44px}
+#history button{width:100%;margin-top:8px}
+#refs li{margin:6px 0}#refs{margin:6px 0;padding-left:1.2em}
+#top3 li.empty{color:var(--teal);font-size:.95rem;font-weight:550}
+#previous{color:var(--teal);margin-bottom:12px;font-size:.91rem}
+@media(min-width:881px){#setup .side{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto}}
+@media(max-width:1020px){.question .levels span{font-size:.84rem}}
+@media(max-width:640px){
+ #setup .intro{padding:14px 2px}#setup .intro p{margin-top:6px}
+ .assess{padding-top:0}.assess-head{padding:9px 0}
+ .question{display:block;margin-top:10px}.question p{margin-bottom:5px}
+ .assess .row{padding:12px 0}.question .levels span{font-size:.9rem}
+ .assess-head .between{gap:5px}#jump{font-size:.82rem;padding:5px 9px}
+ .choices .picker+.subhead{margin-top:10px}.picker{margin-top:6px}#timing{margin-top:8px}
+ #setup .choices{padding:13px 15px}.assess .actions{flex-wrap:wrap}
+}
+@media(max-width:389px){
+ #setup .intro h1{font-size:1.55rem}#setup .art{width:70px;top:4px}
+ .assess-head h2{font-size:1rem}#progress{font-size:.89rem}.assess .subject{font-size:.95rem}
+ #jump{padding:5px 7px}.assess{padding-left:12px;padding-right:12px}
+}
+@media print{#previous,#history{display:none!important}.task,.task+.task{padding:3.6mm 0}.tasktext b{font-size:11pt}.tasktext span{font-size:10.5pt}}
+</style></head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">
+<defs>
+<symbol id="home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z"/></symbol>
+<symbol id="schoolIcon" viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4q0-1-1-1H4Q3 3 3 4v10q0 1 1 1h1"/></symbol>
+<symbol id="printIcon" viewBox="0 0 24 24"><path d="M6 7V3h12v4M6 17H3V8h18v9h-3M6 14h12v7H6zm11-3h1"/></symbol>
+<symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+</defs></svg>
+<main>
+<header><div class="brand"><img width="35" alt="" src="data:image/png;base64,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">齿间 <small>DentStudy</small></div><a href="https://dentstudy.uno/"><svg class="icon" aria-hidden="true"><use href="#home"/></svg>回齿间主站</a></header>
+<noscript>请用支持 JavaScript 的浏览器打开此页，才能生成计划和打卡。</noscript>
+<p id="warning" role="alert" hidden>当前浏览器无法保存进度。离开前请复制计划或打印留存。</p>
+<div id="setup">
+<div class="intro">
+<div><h1 tabindex="-1">口腔考研第一周</h1><p>每科试讲两题，从讲不清的地方开始复习。</p></div>
+<svg class="art" viewBox="0 0 230 116" fill="none" aria-hidden="true">
+<ellipse cx="116" cy="97" rx="101" ry="10" fill="#66b9aa" opacity=".15"/>
+<path d="M48 78Q22 38 72 29Q103 26 128 14Q205-7 202 73Q182 106 79 91Z" fill="#74cdbb" opacity=".18"/>
+<g stroke="#166e68" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+<g transform="rotate(-7 106 89)"><rect x="42" y="70" width="128" height="27" rx="6" fill="#118c82"/><path d="M61 75h107v17H61q-10-8 0-17Z" fill="#f6ffff"/><path d="M67 84h97m-55-5h38" stroke="#a5ccc4" stroke-width="1.5"/><path d="M79 82h13v21l-6-4-7 4Z" fill="#ffc85d"/></g>
+<g transform="rotate(5 112 65)"><rect x="63" y="51" width="122" height="22" rx="5" fill="#89dbca"/><path d="M65 56h90q6 5 0 12H65" fill="#fff"/><path d="M68 62h70" stroke="#98c8bd" stroke-width="1.5"/></g>
+<path d="M103 14c-9-4-19 .3-19 12 0 7 5 11 6 20 2 12 8 17 12 9 3-6 3-15 8-15s5 10 8 15c5 9 10 2 12-9 1-9 7-14 7-22 0-12-10-14-19-11-7 3-8 4-15 1Z" fill="#fcfffe"/>
+<path d="M103 14q9 4 13 3m-22 4-2 4" stroke-width="2.7"/>
+<path d="M164 69l7-16 27-28q3-3 7 1l2 2q3 3 0 6l-27 28-16 7Z" fill="#ffd06f"/><path d="m164 69 7-16 9 9Z" fill="#fff5df"/><path d="m193 30 9 9m-27 18 22-22m-31 32 3-3"/>
+</g>
+<path d="M54 13q0 13 12 13-12 0-12 14 0-14-12-14 12 0 12-13Zm105 7q0 9 8 9-8 0-8 9 0-9-8-9 8 0 8-9Z" fill="#f4b540"/><path d="m29 59 10 4m-5-17 9 9m148 26 8 4" stroke="#289a8b" stroke-width="3" stroke-linecap="round"/>
+</svg></div>
+<div class="columns">
+<div class="side">
+<section class="card choices">
+<h2 id="schoolLabel" class="subhead"><svg class="icon" aria-hidden="true"><use href="#schoolIcon"/></svg>目标院校</h2>
+<div class="picker" id="school" role="radiogroup" aria-labelledby="schoolLabel"></div>
+<h2 id="minuteLabel" class="subhead"><svg class="icon" aria-hidden="true"><use href="#clock"/></svg>每天可用时间</h2>
+<div class="picker" id="minutes" role="radiogroup" aria-labelledby="minuteLabel"></div>
+<p class="muted" id="timing" aria-live="polite"></p>
+<details id="history" hidden><summary>找回以前的整科计划</summary>
+<select id="past" aria-label="以前的整科计划" aria-describedby="pastInfo"></select>
+<p id="pastInfo" aria-live="polite"></p><button id="restore">打开这份计划</button></details>
+</section>
+<section class="card rank">
+<h2 id="rankTitle">本周优先复习</h2><ol id="top3" aria-live="polite"></ol>
+<p class="muted">每科先比讲得较弱的一题，再比另一题。两题都同档时，本校主标注多的科目在前，再按列表顺序。</p>
+<details id="scope"><summary>查看两校统计口径</summary>
+<p>个人整理的 2022–2026 年八科回忆资料，已剔除跨科关联及标为复试的记录。温医大 100 条主标注，浙大 244 条。按校内年份、题型和题干完全相同合并，分别为 99 和 237 组。</p>
+<p>同一题可能有多条主标注，回忆也可能遗漏。两校题型不同，占比只在校内计算。数据仅供安排复习，非官方分值或命题概率预测。</p>
+<p>首周只安排三科，八科不能覆盖全部考试范围。请按报考专业核对当年招生目录与大纲。</p>
+</details>
+<details><summary>查看本校八科参考主题</summary><ul id="refs"></ul></details>
+</section>
+</div>
+<section class="card assess">
+<div class="assess-head">
+<div class="between"><h2>八科自评</h2><span id="progress" role="status" aria-live="polite"></span><button id="jump" type="button">找未答</button></div>
+<div id="track" aria-hidden="true"><i id="fill"></i></div>
+</div>
+<p class="muted">闭卷口述后逐题选择，点其他选项可改选。<br>原创自测，非历年真题。<span id="sample"></span></p>
+<div id="subjects"></div>
+<div class="actions"><button id="cancel" hidden>保留原计划</button><button id="build" class="primary" disabled>生成我的七天计划</button></div>
+<p class="tip">免费免登录。自评和打卡只保存在当前浏览器。</p>
+</section></div>
+</div>
+<div id="plan" hidden>
+<div class="intro"><div><h1 tabindex="-1">我的七天计划</h1><p id="title"></p></div><button id="edit">调整计划</button></div>
+<div class="columns">
+<div class="side">
+<section class="card overview">
+<div class="between"><h2>本周已完成</h2><strong id="score" role="status"></strong></div>
+<div id="segments" aria-hidden="true"></div>
+<p id="previous" hidden>这是原来的整科计划。可继续打卡，或点「调整计划」逐题自评。</p><p id="reason"></p><div id="timebox" class="timebox"></div>
+<div class="exports"><button class="primary" id="copy"><svg class="icon" aria-hidden="true"><use href="#copyIcon"/></svg>复制计划</button><button id="print"><svg class="icon" aria-hidden="true"><use href="#printIcon"/></svg>打印或存为 PDF</button></div>
+<p class="tip" id="status" role="status"></p><textarea hidden readonly aria-label="手动复制计划"></textarea>
+</section>
+<details class="card feedback">
+<summary>反馈这周的安排</summary>
+<p>如果你是受邀体验的同学，可以复制下面的提纲，补充后发回原对话。页面不会自动发送。</p>
+<div class="actions"><button id="feedback3">复制前三天反馈</button><button id="feedback7">复制整周反馈</button></div>
+<p id="feedbackStatus" class="tip" role="status"></p><textarea hidden readonly aria-label="手动复制反馈"></textarea>
+</details>
+</div>
+<section class="card tasks" aria-label="七天打卡清单"><div id="days"></div></section>
+</div>
+<div class="print-only"><svg viewBox="0 0 33 33" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="扫码打开齿间七天计划" shape-rendering="crispEdges"><rect fill="white" width="100%" height="100%"/><path d="M4 4h1v1h-1ZM5 4h1v1h-1ZM6 4h1v1h-1ZM7 4h1v1h-1ZM8 4h1v1h-1ZM9 4h1v1h-1ZM10 4h1v1h-1ZM12 4h1v1h-1ZM13 4h1v1h-1ZM14 4h1v1h-1ZM15 4h1v1h-1ZM18 4h1v1h-1ZM20 4h1v1h-1ZM22 4h1v1h-1ZM23 4h1v1h-1ZM24 4h1v1h-1ZM25 4h1v1h-1ZM26 4h1v1h-1ZM27 4h1v1h-1ZM28 4h1v1h-1ZM4 5h1v1h-1ZM10 5h1v1h-1ZM15 5h1v1h-1ZM16 5h1v1h-1ZM20 5h1v1h-1ZM22 5h1v1h-1ZM28 5h1v1h-1ZM4 6h1v1h-1ZM6 6h1v1h-1ZM7 6h1v1h-1ZM8 6h1v1h-1ZM10 6h1v1h-1ZM13 6h1v1h-1ZM15 6h1v1h-1ZM17 6h1v1h-1ZM19 6h1v1h-1ZM20 6h1v1h-1ZM22 6h1v1h-1ZM24 6h1v1h-1ZM25 6h1v1h-1ZM26 6h1v1h-1ZM28 6h1v1h-1ZM4 7h1v1h-1ZM6 7h1v1h-1ZM7 7h1v1h-1ZM8 7h1v1h-1ZM10 7h1v1h-1ZM14 7h1v1h-1ZM15 7h1v1h-1ZM16 7h1v1h-1ZM17 7h1v1h-1ZM19 7h1v1h-1ZM22 7h1v1h-1ZM24 7h1v1h-1ZM25 7h1v1h-1ZM26 7h1v1h-1ZM28 7h1v1h-1ZM4 8h1v1h-1ZM6 8h1v1h-1ZM7 8h1v1h-1ZM8 8h1v1h-1ZM10 8h1v1h-1ZM14 8h1v1h-1ZM15 8h1v1h-1ZM16 8h1v1h-1ZM20 8h1v1h-1ZM22 8h1v1h-1ZM24 8h1v1h-1ZM25 8h1v1h-1ZM26 8h1v1h-1ZM28 8h1v1h-1ZM4 9h1v1h-1ZM10 9h1v1h-1ZM13 9h1v1h-1ZM15 9h1v1h-1ZM18 9h1v1h-1ZM20 9h1v1h-1ZM22 9h1v1h-1ZM28 9h1v1h-1ZM4 10h1v1h-1ZM5 10h1v1h-1ZM6 10h1v1h-1ZM7 10h1v1h-1ZM8 10h1v1h-1ZM9 10h1v1h-1ZM10 10h1v1h-1ZM12 10h1v1h-1ZM14 10h1v1h-1ZM16 10h1v1h-1ZM18 10h1v1h-1ZM20 10h1v1h-1ZM22 10h1v1h-1ZM23 10h1v1h-1ZM24 10h1v1h-1ZM25 10h1v1h-1ZM26 10h1v1h-1ZM27 10h1v1h-1ZM28 10h1v1h-1ZM12 11h1v1h-1ZM13 11h1v1h-1ZM15 11h1v1h-1ZM17 11h1v1h-1ZM20 11h1v1h-1ZM4 12h1v1h-1ZM5 12h1v1h-1ZM7 12h1v1h-1ZM8 12h1v1h-1ZM10 12h1v1h-1ZM13 12h1v1h-1ZM15 12h1v1h-1ZM16 12h1v1h-1ZM18 12h1v1h-1ZM19 12h1v1h-1ZM20 12h1v1h-1ZM22 12h1v1h-1ZM28 12h1v1h-1ZM4 13h1v1h-1ZM5 13h1v1h-1ZM6 13h1v1h-1ZM7 13h1v1h-1ZM9 13h1v1h-1ZM14 13h1v1h-1ZM15 13h1v1h-1ZM16 13h1v1h-1ZM17 13h1v1h-1ZM18 13h1v1h-1ZM19 13h1v1h-1ZM23 13h1v1h-1ZM24 13h1v1h-1ZM25 13h1v1h-1ZM26 13h1v1h-1ZM27 13h1v1h-1ZM5 14h1v1h-1ZM10 14h1v1h-1ZM11 14h1v1h-1ZM13 14h1v1h-1ZM15 14h1v1h-1ZM16 14h1v1h-1ZM17 14h1v1h-1ZM19 14h1v1h-1ZM20 14h1v1h-1ZM22 14h1v1h-1ZM24 14h1v1h-1ZM25 14h1v1h-1ZM28 14h1v1h-1ZM5 15h1v1h-1ZM6 15h1v1h-1ZM7 15h1v1h-1ZM9 15h1v1h-1ZM15 15h1v1h-1ZM22 15h1v1h-1ZM23 15h1v1h-1ZM25 15h1v1h-1ZM26 15h1v1h-1ZM27 15h1v1h-1ZM28 15h1v1h-1ZM5 16h1v1h-1ZM10 16h1v1h-1ZM11 16h1v1h-1ZM12 16h1v1h-1ZM13 16h1v1h-1ZM14 16h1v1h-1ZM15 16h1v1h-1ZM19 16h1v1h-1ZM22 16h1v1h-1ZM23 16h1v1h-1ZM28 16h1v1h-1ZM4 17h1v1h-1ZM5 17h1v1h-1ZM7 17h1v1h-1ZM9 17h1v1h-1ZM11 17h1v1h-1ZM12 17h1v1h-1ZM14 17h1v1h-1ZM15 17h1v1h-1ZM18 17h1v1h-1ZM19 17h1v1h-1ZM20 17h1v1h-1ZM24 17h1v1h-1ZM27 17h1v1h-1ZM4 18h1v1h-1ZM5 18h1v1h-1ZM6 18h1v1h-1ZM9 18h1v1h-1ZM10 18h1v1h-1ZM11 18h1v1h-1ZM16 18h1v1h-1ZM18 18h1v1h-1ZM19 18h1v1h-1ZM20 18h1v1h-1ZM21 18h1v1h-1ZM24 18h1v1h-1ZM25 18h1v1h-1ZM26 18h1v1h-1ZM27 18h1v1h-1ZM28 18h1v1h-1ZM4 19h1v1h-1ZM12 19h1v1h-1ZM13 19h1v1h-1ZM14 19h1v1h-1ZM15 19h1v1h-1ZM16 19h1v1h-1ZM23 19h1v1h-1ZM25 19h1v1h-1ZM26 19h1v1h-1ZM28 19h1v1h-1ZM4 20h1v1h-1ZM10 20h1v1h-1ZM13 20h1v1h-1ZM15 20h1v1h-1ZM17 20h1v1h-1ZM18 20h1v1h-1ZM19 20h1v1h-1ZM20 20h1v1h-1ZM21 20h1v1h-1ZM22 20h1v1h-1ZM23 20h1v1h-1ZM24 20h1v1h-1ZM26 20h1v1h-1ZM27 20h1v1h-1ZM12 21h1v1h-1ZM14 21h1v1h-1ZM17 21h1v1h-1ZM19 21h1v1h-1ZM20 21h1v1h-1ZM24 21h1v1h-1ZM26 21h1v1h-1ZM27 21h1v1h-1ZM4 22h1v1h-1ZM5 22h1v1h-1ZM6 22h1v1h-1ZM7 22h1v1h-1ZM8 22h1v1h-1ZM9 22h1v1h-1ZM10 22h1v1h-1ZM13 22h1v1h-1ZM14 22h1v1h-1ZM15 22h1v1h-1ZM20 22h1v1h-1ZM22 22h1v1h-1ZM24 22h1v1h-1ZM28 22h1v1h-1ZM4 23h1v1h-1ZM10 23h1v1h-1ZM14 23h1v1h-1ZM16 23h1v1h-1ZM17 23h1v1h-1ZM19 23h1v1h-1ZM20 23h1v1h-1ZM24 23h1v1h-1ZM28 23h1v1h-1ZM4 24h1v1h-1ZM6 24h1v1h-1ZM7 24h1v1h-1ZM8 24h1v1h-1ZM10 24h1v1h-1ZM12 24h1v1h-1ZM14 24h1v1h-1ZM16 24h1v1h-1ZM18 24h1v1h-1ZM19 24h1v1h-1ZM20 24h1v1h-1ZM21 24h1v1h-1ZM22 24h1v1h-1ZM23 24h1v1h-1ZM24 24h1v1h-1ZM27 24h1v1h-1ZM4 25h1v1h-1ZM6 25h1v1h-1ZM7 25h1v1h-1ZM8 25h1v1h-1ZM10 25h1v1h-1ZM12 25h1v1h-1ZM13 25h1v1h-1ZM14 25h1v1h-1ZM15 25h1v1h-1ZM19 25h1v1h-1ZM21 25h1v1h-1ZM22 25h1v1h-1ZM27 25h1v1h-1ZM28 25h1v1h-1ZM4 26h1v1h-1ZM6 26h1v1h-1ZM7 26h1v1h-1ZM8 26h1v1h-1ZM10 26h1v1h-1ZM13 26h1v1h-1ZM15 26h1v1h-1ZM16 26h1v1h-1ZM17 26h1v1h-1ZM18 26h1v1h-1ZM19 26h1v1h-1ZM24 26h1v1h-1ZM25 26h1v1h-1ZM26 26h1v1h-1ZM27 26h1v1h-1ZM28 26h1v1h-1ZM4 27h1v1h-1ZM10 27h1v1h-1ZM12 27h1v1h-1ZM13 27h1v1h-1ZM14 27h1v1h-1ZM15 27h1v1h-1ZM18 27h1v1h-1ZM19 27h1v1h-1ZM22 27h1v1h-1ZM23 27h1v1h-1ZM24 27h1v1h-1ZM26 27h1v1h-1ZM27 27h1v1h-1ZM28 27h1v1h-1ZM4 28h1v1h-1ZM5 28h1v1h-1ZM6 28h1v1h-1ZM7 28h1v1h-1ZM8 28h1v1h-1ZM9 28h1v1h-1ZM10 28h1v1h-1ZM12 28h1v1h-1ZM13 28h1v1h-1ZM15 28h1v1h-1ZM20 28h1v1h-1ZM21 28h1v1h-1ZM22 28h1v1h-1ZM25 28h1v1h-1ZM28 28h1v1h-1Z" fill="#072d2b"/></svg><div><b>齿间 DentStudy　·　<a href="https://dentstudy.uno/start/">dentstudy.uno/start/</a></b><span id="printNote"></span><br>扫码可重新生成计划。手写记录不会同步到手机。</div></div>
+</div>
+<footer><span id="note">2022–2026 年八科回忆资料主标注，仅供学习安排，非官方分值预测。</span><a href="https://dentstudy.uno/">去齿间练习</a></footer>
+</main>
+<script>
+'use strict';
+const data={
+  "温医大": [
+    {
+      "name": "口腔解剖生理学",
+      "count": 13,
+      "topics": [
+        "牙体解剖生理",
+        "牙列、牙合与颌位"
+      ]
+    },
+    {
+      "name": "口腔组织病理学",
+      "count": 6,
+      "topics": [
+        "牙体组织",
+        "牙周组织"
+      ]
+    },
+    {
+      "name": "牙体牙髓病学",
+      "count": 18,
+      "topics": [
+        "牙体修复材料及粘接材料的应用基础",
+        "牙发育异常和着色牙"
+      ]
+    },
+    {
+      "name": "牙周病学",
+      "count": 17,
+      "topics": [
+        "牙周病的检查和诊断",
+        "牙周组织的应用解剖和生理"
+      ]
+    },
+    {
+      "name": "口腔黏膜病学",
+      "count": 9,
+      "topics": [
+        "口腔黏膜感染性疾病",
+        "口腔黏膜溃疡类疾病"
+      ]
+    },
+    {
+      "name": "口腔颌面外科学",
+      "count": 14,
+      "topics": [
+        "口腔颌面部感染",
+        "唾液腺疾病"
+      ]
+    },
+    {
+      "name": "口腔修复学",
+      "count": 14,
+      "topics": [
+        "牙列缺失的全口义齿修复",
+        "牙列缺损的可摘局部义齿修复"
+      ]
+    },
+    {
+      "name": "口腔正畸学",
+      "count": 9,
+      "topics": [
+        "错牙合畸形的检查诊断",
+        "矫治器和矫治技术"
+      ]
+    }
+  ],
+  "浙大": [
+    {
+      "name": "口腔解剖生理学",
+      "count": 40,
+      "topics": [
+        "口腔颌面颈部系统解剖",
+        "牙列、牙合与颌位"
+      ]
+    },
+    {
+      "name": "口腔组织病理学",
+      "count": 27,
+      "topics": [
+        "唾液腺疾病",
+        "口腔黏膜"
+      ]
+    },
+    {
+      "name": "牙体牙髓病学",
+      "count": 19,
+      "topics": [
+        "根尖周病的临床表现及诊断",
+        "牙发育异常和着色牙"
+      ]
+    },
+    {
+      "name": "牙周病学",
+      "count": 14,
+      "topics": [
+        "牙周炎的伴发病变",
+        "牙周病的主要症状和临床病理"
+      ]
+    },
+    {
+      "name": "口腔黏膜病学",
+      "count": 15,
+      "topics": [
+        "口腔黏膜感染性疾病",
+        "口腔黏膜病学导论"
+      ]
+    },
+    {
+      "name": "口腔颌面外科学",
+      "count": 60,
+      "topics": [
+        "口腔颌面部肿瘤",
+        "口腔颌面部感染"
+      ]
+    },
+    {
+      "name": "口腔修复学",
+      "count": 49,
+      "topics": [
+        "牙体缺损的修复",
+        "牙列缺损的可摘局部义齿修复"
+      ]
+    },
+    {
+      "name": "口腔正畸学",
+      "count": 20,
+      "topics": [
+        "正畸治疗的生物力学",
+        "颅颌面的生长发育"
+      ]
+    }
+  ]
+};
+// IDs are stable within this set. A new set needs a new storage version.
+const prompts=[
+  ['上颌第一磨牙的斜嵴由哪两条三角嵴相连而成？','下颌前伸时，两侧髁突怎样运动？'],
+  ['釉柱横纹与釉质生长线各反映什么？','滤泡型成釉细胞瘤的上皮岛，周边和中央的细胞各有什么特点？'],
+  ['酸蚀后，釉质表面为什么更容易与树脂粘接？','急性牙髓炎的疼痛在发作时间和定位上有什么特点？'],
+  ['探诊深度和临床附着丧失分别从哪里量到哪里？','龈上牙石和龈下牙石的矿物质主要来自哪里？'],
+  ['轻型复发性阿弗他溃疡的表面和周缘是什么样的？','急性假膜型口腔念珠菌病的白膜能擦掉吗？擦后可见什么？'],
+  ['口底的舌下间隙与下颌下间隙怎样相通？','下颌骨骨折后，哪些因素会影响骨折段移位？'],
+  ['全口义齿的固位与稳定有什么区别？','可摘局部义齿的间接固位体主要防止哪种转动？'],
+  ['安氏Ⅱ类和Ⅲ类的第一恒磨牙关系有何不同？','牙齿倾斜移动和整体移动时，牙冠和牙根各怎么动？']
+];
+const $=id=>document.getElementById(id);
+const names=['温医大','浙大'],schools=['温州医科大学','浙江大学'],minutes=[20,40,60],levels=['说不出','能说一半','能讲清'];
+const prefix='dentstudy-week-1:',url='https://dentstudy.uno/start/';
+const note='2022–2026 年八科回忆资料主标注，同题可多标。仅供学习安排，非官方分值预测。';
+const memory=new Map();
+function read(id){
+  if(memory.has(id))return memory.get(id);
+  let value;
+  try{value=localStorage.getItem(prefix+id)}catch{$('warning').hidden=false}
+  try{return value?JSON.parse(value):null}catch{return null}
+}
+function save(id,value){
+  try{localStorage.setItem(prefix+id,JSON.stringify(value));memory.delete(id)}catch{memory.set(id,value);$('warning').hidden=false}
+}
+const rated=i=>i===0||i===1||i===2;
+const baseValid=p=>p&&names.includes(p.school)&&rated(p.time);
+const legacy=p=>baseValid(p)&&Array.isArray(p.levels)&&p.levels.length===8&&p.levels.every(rated);
+const format2=p=>baseValid(p)&&p.version===2&&Array.isArray(p.answers)&&p.answers.length===16;
+function valid(p){return legacy(p)||(format2(p)&&p.answers.every(rated))}
+function normalize(p){
+  return legacy(p)?{school:p.school,time:p.time,levels:[...p.levels]}:
+    {school:p.school,time:p.time,version:2,answers:[...p.answers]};
+}
+const pref=read('prefs');
+let current=null,done=[],days=[],key='';
+function choices(box,labels,selected){
+  labels.forEach((value,i)=>{
+    const label=document.createElement('label'),input=document.createElement('input'),span=document.createElement('span');
+    label.className='choice'; input.type='radio';input.name=box.id;input.value=i;input.checked=i===selected;
+    input.autocomplete='off';
+    if(typeof value==='number'){const b=document.createElement('b');b.textContent=value;span.append(b,' 分钟')}
+    else span.textContent=value;
+    label.append(input,span);box.append(label);
+  });
+}
+choices($('school'),schools,0);choices($('minutes'),minutes,1);
+data['温医大'].forEach((s,i)=>{
+  const row=document.createElement('section');row.className='row';
+  row.innerHTML='<div class="subject"><span></span><small></small></div>';
+  const subject=row.querySelector('span');
+  subject.textContent=s.name;subject.id='subject'+i;row.setAttribute('aria-labelledby',subject.id);
+  prompts[i].forEach((text,j)=>{
+    const id=2*i+j,q=document.createElement('div');q.className='question';
+    q.innerHTML='<p><span class="number" aria-hidden="true"></span></p><div class="levels" role="radiogroup"></div>';
+    const label=q.querySelector('p'),box=q.querySelector('.levels');
+    label.id='prompt'+id;label.querySelector('span').textContent=j+1+'.';label.append(text);
+    box.id='rating'+id;box.setAttribute('aria-labelledby',subject.id+' '+label.id);
+    choices(box,levels,null);row.append(q);
+  });
+  $('subjects').append(row);
+});
+function index(group){
+  const selected=$(group).querySelector(':checked');
+  return selected?Number(selected.value):null;
+}
+function settings(){
+  return {school:names[index('school')],time:index('minutes'),version:2,answers:Array.from({length:16},(_,i)=>index('rating'+i))};
+}
+function loadForm(p){
+  const picks=[names.indexOf(p.school),p.time,...(legacy(p)?Array(16).fill(null):p.answers)];
+  ['school','minutes',...Array.from({length:16},(_,i)=>'rating'+i)].forEach((id,i)=>{
+    $(id).querySelectorAll('input').forEach((input,j)=>input.checked=picks[i]===j);
+  });
+}
+function rank(p){
+  const old=legacy(p);
+  return data[p.school].map((s,i)=>{
+    const pair=old?[p.levels[i],p.levels[i]]:p.answers.slice(i*2,i*2+2);
+    if(!pair.every(rated))return null;
+    const order=pair[1]<pair[0]?[1,0]:[0,1];
+    return {...s,i,pair,order,level:pair[order[0]],other:pair[order[1]]};
+  }).filter(Boolean).sort((a,b)=>a.level-b.level||a.other-b.other||b.count-a.count||a.i-b.i).slice(0,3);
+}
+function timing(p){
+  const unit=minutes[p.time]/4;
+  return [['闭卷回忆',unit],['主任务',2*unit],['对照订正',unit]];
+}
+function timingText(p){return timing(p).map(([name,t])=>name+' '+t).join(' · ')+' 分钟'}
+function preview(){
+  const p=settings(),group=data[p.school],total=group.reduce((n,s)=>n+s.count,0);
+  const n=p.answers.filter(rated).length;
+  $('progress').textContent=n+' / 16 题';
+  $('fill').style.width=(n/16*100)+'%';
+  $('jump').textContent=n<16?'找未答 '+(16-n)+' 题':'生成计划';
+  $('jump').setAttribute('aria-label',n<16?'跳到第一道未答题，还剩 '+(16-n)+' 题':'生成七天计划');
+  $('build').disabled=n!==16;
+  $('sample').textContent=p.school+'共 '+total+' 条主标注。';
+  document.querySelectorAll('.subject small').forEach((e,i)=>{
+    e.textContent=group[i].count+' 条 · '+(100*group[i].count/total).toFixed(1)+'%';
+  });
+  $('refs').replaceChildren(...group.map(s=>{
+    const li=document.createElement('li');li.textContent=s.name+' · '+s.topics.join('、');return li;
+  }));
+  const list=rank(p).map((s,i)=>{
+    const li=document.createElement('li'),num=document.createElement('span');num.textContent=i+1;li.append(num,s.name);return li;
+  });
+  if(!list.length){
+    const li=document.createElement('li');li.className='empty';li.textContent='评完一科的两题后，这里会预览顺序。';list.push(li);
+  }
+  $('top3').replaceChildren(...list);
+  $('rankTitle').textContent=n===16?'本周优先复习':'优先复习 · 已评科目';
+  $('timing').textContent=timingText(p);
+}
+function show(page,focus){
+  $('setup').hidden=page!=='setup';$('plan').hidden=page!=='plan';
+  if(focus){$(page).querySelector('h1').focus({preventScroll:true});window.scrollTo(0,0)}
+}
+// Previous plans keep the original byte-for-byte storage keys. No old rating is
+// used as an answer to a prompt the student hasn't seen.
+const oldPlans=new Map();
+function remember(p){
+  if(legacy(p))oldPlans.set(JSON.stringify(normalize(p)),normalize(p));
+}
+function describePast(){
+  const p=oldPlans.get($('past').value);
+  $('pastInfo').textContent=p?'优先复习　'+rank(p).map(s=>s.name).join('、')+'。':'';
+}
+$('past').onchange=describePast;
+function historyOptions(){
+  remember(current);remember(read('previous'));
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);
+      if(!k?.startsWith(prefix+'{"school":'))continue;
+      try{
+        const p=JSON.parse(k.slice(prefix.length));
+        if(legacy(p)&&k===prefix+JSON.stringify(normalize(p)))remember(p);
+      }catch{}
+    }
+  }catch{$('warning').hidden=false}
+  $('past').replaceChildren();
+  for(const [id,p] of oldPlans){
+    const checks=read(id),n=Array.isArray(checks)?checks.slice(0,7).filter(x=>x===true).length:0;
+    const option=document.createElement('option');
+    option.value=id;option.textContent=($('past').length+1)+'. '+p.school+' · '+minutes[p.time]+' 分钟 · '+n+'/7 天';
+    $('past').append(option);
+  }
+  $('history').hidden=!oldPlans.size;
+  describePast();
+}
+function edit(){
+  loadForm(draftFor(current)||current);
+  $('cancel').hidden=false;
+  historyOptions();preview();show('setup',true);
+}
+function updateScore(){
+  $('score').textContent=done.filter(Boolean).length+' / 7 天';
+  $('segments').replaceChildren(...done.map(on=>{
+    const e=document.createElement('i');e.className=on?'on':'';return e;
+  }));
+}
+function makeDays(p){
+  const [a,b,c]=rank(p);
+  if(!legacy(p)){
+    const actions=[
+      '先闭卷讲，再对照教材。记下一个漏掉的关键词。',
+      '先回忆第 1 天的关键词，再口述这题。核对后写下最难讲的一点。',
+      '先重答第 1 天的题，再试讲这题。对照教材，把没讲清的地方再说一遍。',
+      '先用一句话说出要点，再展开讲。对照教材，标出一处遗漏。',
+      '先补讲第 2 天卡住的地方，再答这题。核对后，合书重讲难点。',
+      '先重答第 4 天的题，再讲这题。核对后圈出明天最想重练的一题。'
+    ];
+    const tasks=[a,b,a,c,b,c].map((s,i)=>{
+      const j=s.order[[0,0,1,0,1,1][i]];
+      return {label:'第 '+(i+1)+' 天　'+s.name+' · '+levels[s.pair[j]],topic:prompts[s.i][j],task:actions[i]};
+    });
+    tasks.push({label:'第 7 天',topic:'三科闭卷复盘',task:'每科重答最难的一题，对照第一次的自评。选出还讲不清的一题，留到下周先练。'});
+    return tasks;
+  }
+  return [
+    [a,0,'合上书写出三个关键词，用它们串讲一遍。对照教材，圈出漏讲的一点。'],
+    [b,0,'先复述昨天的三个词。再给今天的主题列出两级提纲，用教材小标题查漏。'],
+    [a,1,'先补讲第一天遗漏的内容。再从今天的主题里选一个小节，写出两道自测题并作答。'],
+    [c,0,'选一个小节，拆成三个小问题。合上书各答一遍，标出最难的一个。'],
+    [b,1,'闭卷重写第二天的提纲。再从今天的内容中挑两个易混概念，写清区别。'],
+    [c,1,'重答第四天最难的问题。再选今天的一个知识点，用一分钟讲清，核对遗漏。'],
+    [null,0,'三科各抽一个本周主题，闭卷复述并重新自评。写下下周最先要补的一项。']
+  ].map(([s,j,task],i)=>({label:'第 '+(i+1)+' 天'+(s?'　'+s.name:''),topic:s?s.topics[j]:'三科闭卷复盘',task}));
+}
+function build(p,focus=true,store=true){
+  if(!valid(p))return;
+  if(store){
+    // A legacy plan with no check-ins only existed in prefs. Keep it available
+    // even if the student opens a different legacy plan before trying the quiz.
+    const old=read('prefs');
+    if(legacy(old)){
+      const savedPlan=normalize(old);
+      remember(savedPlan);
+      if(!Array.isArray(read(JSON.stringify(savedPlan))))save('previous',savedPlan);
+    }
+  }
+  current=normalize(p);
+  $('previous').hidden=!legacy(p);
+  key=JSON.stringify(current);
+  const saved=read(key);
+  done=Array.from({length:7},(_,i)=>Array.isArray(saved)&&saved[i]===true);
+  if(store)save('prefs',current);
+  $('title').textContent=schools[names.indexOf(p.school)]+' · 每天 '+minutes[p.time]+' 分钟';
+  $('reason').textContent='本周先练'+rank(p).map(s=>s.name).join('、')+'。';
+  $('timebox').replaceChildren(...timing(p).map(([name,t])=>{
+    const e=document.createElement('span'),b=document.createElement('b');b.textContent=t+' 分钟';e.append(name,b);return e;
+  }));
+  $('days').replaceChildren();
+  days=makeDays(p);
+  days.forEach(({label,topic,task},i)=>{
+    const line=document.createElement('label');line.className='task';
+    line.innerHTML='<input type="checkbox"><span class="tick"><svg class="icon" aria-hidden="true"><use href="#tick"/></svg></span><span class="tasktext"><small></small><b></b><span></span></span>';
+    const check=line.querySelector('input');check.checked=done[i];check.id='day'+i;
+    line.querySelector('small').textContent=label;line.querySelector('b').textContent=topic;line.querySelector('.tasktext span').textContent=task;
+    check.onchange=()=>{
+      const latest=read(key);
+      if(Array.isArray(latest))done=done.map((_,j)=>latest[j]===true);
+      done[i]=check.checked;save(key,done);
+      done.forEach((on,j)=>{$('day'+j).checked=on});updateScore();resetCopies();
+    };
+    $('days').append(line);
+  });
+  $('printNote').textContent=note;
+  $('note').textContent='同一套选择可找回打卡。记录仅存于本浏览器，清除数据或换设备后无法找回。'+note;
+  document.querySelector('.feedback').open=false;
+  resetCopies();updateScore();show('plan',focus);
+}
+function resetCopies(){
+  document.querySelectorAll('textarea').forEach(t=>{t.hidden=true;t.value=''});
+  $('status').textContent='';$('feedbackStatus').textContent='';
+}
+function textPlan(){
+  return ['齿间 · 口腔考研第一周',$('title').textContent+'　已完成 '+$('score').textContent,$('reason').textContent,timingText(current),'',
+    ...days.map((s,i)=>(done[i]?'☑ ':'☐ ')+s.label+' · '+s.topic+'\n'+s.task+'\n'),note,url].join('\n');
+}
+async function copy(text,feedback=false){
+  resetCopies();
+  const status=$(feedback?'feedbackStatus':'status'),box=status.nextElementSibling;
+  try{
+    await navigator.clipboard.writeText(text);
+    status.textContent=feedback?'反馈提纲已复制。补充后可自行发回原对话。':'已复制七天计划和当前进度。';
+  }catch{
+    box.hidden=false;box.value=text;box.focus();box.select();box.setSelectionRange(0,text.length);
+    status.textContent='请长按或选中下方文字，手动复制。';
+  }
+}
+function feedback(n){
+  const title=n===3?'前三天':'整周';
+  const prompts=n===3?'每天实际用了约 ___ 分钟。\n最难完成的是 ___，因为 ___。\n最希望调整 ___。':'调整后是否继续 ___。\n下周最想保留的任务是 ___。\n还想改的是 ___。';
+  copy($('title').textContent+'\n'+title+'打卡 '+done.slice(0,n).filter(Boolean).length+' / '+n+' 天。\n'+prompts,true);
+}
+function draftFor(p){
+  const d=read('draft16');
+  if(d&&d.base===(p?JSON.stringify(normalize(p)):'')&&format2(d.form)&&d.form.answers.every(a=>a===null||rated(a)))return d.form;
+  return null;
+}
+$('setup').onchange=event=>{
+  if(event.target.type!=='radio')return;
+  preview();
+  save('draft16',{base:current?JSON.stringify(current):'',form:settings()});
+};
+function generate(){
+  const p=settings(),i=p.answers.indexOf(null);
+  if(i<0){build(p);save('draft16',null);return}
+  const box=$('rating'+i);
+  box.closest('.question').scrollIntoView({block:'center'});
+  box.querySelector('input').focus({preventScroll:true});
+}
+$('build').onclick=generate;
+$('jump').onclick=generate;
+$('restore').onclick=()=>{const p=oldPlans.get($('past').value);if(p)build(p)};
+$('edit').onclick=()=>{edit();$('note').textContent=note};
+$('cancel').onclick=()=>{save('draft16',null);build(current,true,false)};
+$('copy').onclick=()=>copy(textPlan());
+$('feedback3').onclick=()=>feedback(3);$('feedback7').onclick=()=>feedback(7);
+$('print').onclick=()=>window.print();
+let printedDraft=false,prior=null;
+window.addEventListener('beforeprint',()=>{
+  if(!$('setup').hidden&&valid(settings())){
+    prior=current;printedDraft=true;build(settings(),false,false);
+  }
+});
+window.addEventListener('afterprint',()=>{
+  if(printedDraft){
+    current=prior;printedDraft=false;show('setup',false);$('note').textContent=note;
+  }
+});
+window.addEventListener('storage',event=>{
+  if($('plan').hidden||event.key!==prefix+key)return;
+  const values=read(key);
+  done=done.map((_,i)=>Array.isArray(values)&&values[i]===true);
+  done.forEach((on,i)=>{$('day'+i).checked=on});
+  updateScore();resetCopies();
+});
+if(valid(pref))build(pref,false,false);
+else{
+  const draft=draftFor(null);
+  if(draft)loadForm(draft);
+  historyOptions();preview();
+}
+</script>
+</body></html>

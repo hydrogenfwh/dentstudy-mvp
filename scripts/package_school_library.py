@@ -6,6 +6,7 @@ Content-addressed bodies also avoid mixing a cached catalogue with new text.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 FIELDS = ('id', 'title', 'section', 'subject', 'state', 'sourceFiles',
@@ -23,6 +24,18 @@ def package(canonical):
         documents = []
         for document in school['documents']:
             entry = {k: document[k] for k in FIELDS if k in document}
+            if document['section'] == 'recalled':
+                if document.get('text') or document.get('recalledItems'):
+                    raise ValueError('Use import_school_exams.py to protect school exam bodies')
+                entry['hasText'] = bool(document.get('hasText'))
+                entry['locked'] = True
+                if entry['hasText']:
+                    path = document['bodyAsset']
+                    if not re.fullmatch(r'/v1/school-exams/body/[0-9a-f]{64}\.json', path):
+                        raise ValueError('Invalid private exam path')
+                    entry['bodyAsset'] = path
+                documents.append(entry)
+                continue
             body = json.dumps({'id': document['id'], 'text': document.get('text', '')},
                               ensure_ascii=False, separators=(',', ':')).encode()
             entry['hasText'] = bool(document.get('text', '').strip())

@@ -7,14 +7,156 @@ import '../library/question_search.dart';
 import '../statistics/learning_metrics.dart';
 
 class NotebooksPage extends StatefulWidget {
+  static const subjectDetail = RouteSettings(name: 'notebook-subject-detail');
+
   final StartPractice onStart;
-  const NotebooksPage({super.key, required this.onStart});
+  final String initialKind;
+  const NotebooksPage(
+      {super.key, required this.onStart, this.initialKind = '错题'})
+      : assert(initialKind == '错题' ||
+            initialKind == '收藏' ||
+            initialKind == '疑问题' ||
+            initialKind == '笔记');
   @override
   State<NotebooksPage> createState() => _NotebooksPageState();
 }
 
 class _NotebooksPageState extends State<NotebooksPage> {
-  String kind = '错题', subject = '全部', chapter = '全部', keyword = '';
+  late String kind = widget.initialKind;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = store.learning;
+    final groups = <String, List<Question>>{
+      '错题': [],
+      '收藏': [],
+      '疑问题': [],
+      '笔记': [],
+    };
+    // Keep bank order in the other tabs. Only group the user's marked items.
+    if (state.states.isNotEmpty) {
+      for (final q in store.questions) {
+        final item = state.states[q.id];
+        if (item == null) continue;
+        if (item.wrong) groups['错题']!.add(q);
+        if (item.favorite) groups['收藏']!.add(q);
+        if (item.grade == 'guessed') groups['疑问题']!.add(q);
+        if (item.note.trim().isNotEmpty) groups['笔记']!.add(q);
+      }
+    }
+    final header = <Widget>[
+      heading(tr('我的题本'),
+          sub: kind == '疑问题' ? tr('疑问题为最近一次标记“蒙对／不稳”的题目') : null),
+      Wrap(spacing: 8, children: [
+        for (final e in groups.entries)
+          ChoiceChip(
+            label: Text('${tr(e.key)} ${e.value.length}'),
+            selected: kind == e.key,
+            onSelected: (_) => setState(() => kind = e.key),
+          ),
+      ]),
+    ];
+    if (kind != '错题') {
+      return _NotebookList(
+          key: ValueKey((store.userId, kind)),
+          kind: kind,
+          items: groups[kind]!,
+          header: header,
+          onStart: widget.onStart);
+    }
+
+    final counts = <String, int>{};
+    for (final q in groups['错题']!) {
+      counts[q.subject] = (counts[q.subject] ?? 0) + 1;
+    }
+    final subjects = counts.entries.toList()
+      ..sort((a, b) {
+        final order = b.value.compareTo(a.value);
+        return order == 0 ? a.key.compareTo(b.key) : order;
+      });
+    return PageBody(children: [
+      ...header,
+      if (subjects.isEmpty) ...[
+        heading(tr('还没有错题')),
+        Text(tr('学习中的标记会保存在这里。')),
+      ] else ...[
+        heading(usesEnglish ? 'Mistakes by subject' : '按科目查看错题'),
+        for (final entry in subjects)
+          studyCard(
+              child: ListTile(
+                  key: ValueKey('wrong-subject:${entry.key}'),
+                  title: Text(tr(entry.key),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    pill(usesEnglish ? '${entry.value}' : '${entry.value} 题'),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.chevron_right),
+                  ]),
+                  onTap: () => _openSubject(entry.key))),
+      ],
+    ]);
+  }
+
+  void _openSubject(String name) {
+    final start = widget.onStart;
+    Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          settings: NotebooksPage.subjectDetail,
+          builder: (_) => Scaffold(
+            appBar:
+                AppBar(title: Text(tr(name), overflow: TextOverflow.ellipsis)),
+            body: ListenableBuilder(
+              listenable: store,
+              builder: (_, __) {
+                // Re-read the active account after returning from a question or practice.
+                final state = store.learning;
+                final wrong = store
+                    .resolveQuestions(state.states.keys)
+                    .where(
+                        (q) => q.subject == name && state.states[q.id]!.wrong)
+                    .toList();
+                final metrics = LearningMetrics(state, wrong);
+                final active = metrics.activeMistakes(wrong);
+                final recovered = wrong
+                    .where(metrics.isRecoveredMistake)
+                    .toList()
+                  ..sort((a, b) => (state.states[b.id]?.lastDay ?? '')
+                      .compareTo(state.states[a.id]?.lastDay ?? ''));
+                return _NotebookList(
+                    key: ValueKey(store.userId),
+                    kind: '错题',
+                    onStart: start,
+                    items: [...active, ...recovered],
+                    metrics: metrics);
+              },
+            ),
+          ),
+        ));
+  }
+}
+
+class _NotebookList extends StatefulWidget {
+  final List<Widget> header;
+  final List<Question> items;
+  final String kind;
+  final StartPractice onStart;
+  final LearningMetrics? metrics;
+  const _NotebookList(
+      {super.key,
+      this.header = const [],
+      required this.kind,
+      required this.items,
+      required this.onStart,
+      this.metrics});
+
+  @override
+  State<_NotebookList> createState() => _NotebookListState();
+}
+
+class _NotebookListState extends State<_NotebookList> {
+  String get kind => widget.kind;
+  String subject = '全部', chapter = '全部', keyword = '';
   String type = '全部', tag = '全部', school = '全部', year = '全部';
   bool filtering = false;
   int shown = 20;
@@ -28,31 +170,7 @@ class _NotebooksPageState extends State<NotebooksPage> {
   @override
   Widget build(BuildContext context) {
     final state = store.learning;
-    final metrics = LearningMetrics(state, store.questions);
-    final groups = <String, List<Question>>{
-      '错题': store.questions
-          .where((q) => state.states[q.id]?.wrong == true)
-          .toList(),
-      '收藏': store.questions
-          .where((q) => state.states[q.id]?.favorite == true)
-          .toList(),
-      '疑问题': store.questions
-          .where((q) => state.states[q.id]?.grade == 'guessed')
-          .toList(),
-      '笔记': store.questions
-          .where((q) => (state.states[q.id]?.note.trim().isNotEmpty ?? false))
-          .toList(),
-    };
-    final activeMistakes = metrics.activeMistakes(groups['错题']!);
-    final recovered = groups['错题']!.where(metrics.isRecoveredMistake).toList()
-      ..sort((a, b) => (state.states[b.id]?.lastDay ?? '')
-          .compareTo(state.states[a.id]?.lastDay ?? ''));
-    final source =
-        kind == '错题' ? [...activeMistakes, ...recovered] : groups[kind]!;
-    final justWrong = activeMistakes.where(metrics.isWrongToday).toList();
-    final repeated = activeMistakes
-        .where((q) => !metrics.isWrongToday(q) && metrics.isRepeatedMistake(q))
-        .toList();
+    final source = widget.items;
     final matches = keyword.isEmpty
         ? null
         : QuestionSearchIndex(source).search(keyword).map((q) => q.id).toSet();
@@ -67,7 +185,7 @@ class _NotebooksPageState extends State<NotebooksPage> {
             (matches == null || matches.contains(q.id)))
         .toList();
     var newSlots = store.remainingNew;
-    final learnable = store.catalog.learnable.map((q) => q.id).toSet();
+    late final learnable = store.catalog.learnable.map((q) => q.id).toSet();
     final practice = qs
         .where((q) {
           if (state.states[q.id]?.lastDay != null) return true;
@@ -79,39 +197,25 @@ class _NotebooksPageState extends State<NotebooksPage> {
         .toList();
     final count = practice.length;
     return PageBody(children: [
-      heading(tr('我的题本'), sub: tr('疑问题为最近一次标记“蒙对／不稳”的题目')),
-      Wrap(spacing: 8, children: [
-        for (final e in groups.entries)
-          ChoiceChip(
-              label: Text('${tr(e.key)} ${e.value.length}'),
-              selected: kind == e.key,
-              onSelected: (_) => setState(() {
-                    kind = e.key;
-                    shown = 20;
-                  }))
-      ]),
-      if (kind == '错题')
-        Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: box(
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr('错题优先级'), style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 7),
-              Text(tr(
-                  '今日订正 ${justWrong.length} 题 · 反复错 ${repeated.length} 题 · 其他错题 ${activeMistakes.length - justWrong.length - repeated.length} 题 · 已掌握待归档 ${recovered.length} 题')),
-              const SizedBox(height: 5),
-              Text(tr('列表已按“今日刚错 → 反复错 → 其他 → 已掌握待归档”排序。移出错题本只改变你的题本标记，不会删除作答记录或复习排期。'),
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ]))),
-      if (kind == '笔记') _noteTopics(groups['笔记']!),
-      Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
+      ...widget.header,
+      if (kind == '笔记') _noteTopics(source),
+      const SizedBox(height: 12),
+      OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        overflowAlignment: OverflowBarAlignment.start,
+        children: [
+          Text(
+              usesEnglish
+                  ? '${qs.length} ${qs.length == 1 ? "question" : "questions"}'
+                  : '$kind ${qs.length} 题',
+              style: Theme.of(context).textTheme.titleMedium),
+          TextButton.icon(
+              key: const ValueKey('notebook-filter'),
               onPressed: () => setState(() => filtering = !filtering),
               icon: const Icon(Icons.filter_list),
-              label: Text(tr(filtering ? '收起筛选' : '筛选')))),
+              label: Text(tr(filtering ? '收起筛选' : '筛选'))),
+        ],
+      ),
       if (filtering) ...[
         TextField(
             controller: search,
@@ -120,36 +224,32 @@ class _NotebooksPageState extends State<NotebooksPage> {
                   keyword = v.trim();
                   shown = 20;
                 })),
-        _select(
-            tr('学科'), subject, store.questions.map((q) => q.subject).toSet(),
-            (v) {
-          subject = v;
-          chapter = '全部';
-        }),
+        if (kind != '错题')
+          _select(tr('学科'), subject, source.map((q) => q.subject).toSet(), (v) {
+            subject = v;
+            chapter = '全部';
+          }),
         _select(
             tr('章节'),
             chapter,
-            store.questions
+            source
                 .where((q) => subject == '全部' || q.subject == subject)
                 .map((q) => q.chapter)
                 .toSet(),
             (v) => chapter = v),
-        _select(tr('题型'), type, store.questions.map((q) => q.type).toSet(),
-            (v) => type = v),
-        _select(tr('标签'), tag, store.questions.expand((q) => q.tags).toSet(),
+        _select(
+            tr('题型'), type, source.map((q) => q.type).toSet(), (v) => type = v),
+        _select(tr('标签'), tag, source.expand((q) => q.tags).toSet(),
             (v) => tag = v),
         _select(
             tr('院校'),
             school,
-            store.questions
-                .map((q) => q.data['school'])
-                .whereType<String>()
-                .toSet(),
+            source.map((q) => q.data['school']).whereType<String>().toSet(),
             (v) => school = v),
         _select(
             tr('年份'),
             year,
-            store.questions
+            source
                 .map((q) => q.data['year'])
                 .where((y) => y != null)
                 .map((y) => '$y')
@@ -157,25 +257,26 @@ class _NotebooksPageState extends State<NotebooksPage> {
             (v) => year = v),
       ],
       const SizedBox(height: 12),
-      FilledButton(
-          onPressed: count == 0
-              ? null
-              : () => widget.onStart(
-                  PracticeRequest(practice, review: true, label: '$kind巩固')),
-          child: Text(tr('练习 $count 题 · 预计 ${(count * 1.5).ceil()} 分钟'))),
+      if (source.isNotEmpty)
+        FilledButton(
+            onPressed: count == 0
+                ? null
+                : () => widget.onStart(
+                    PracticeRequest(practice, review: true, label: '$kind巩固')),
+            child: Text(tr('练习 $count 题 · 预计 ${(count * 1.5).ceil()} 分钟'))),
       if (qs.isEmpty) ...[
         heading(tr(source.isEmpty ? '还没有$kind' : '没有匹配的题目')),
-        Text(tr(source.isEmpty
-            ? '学习中的标记会保存在这里。'
-            : '当前筛选条件排除了全部 ${source.length} 道题。')),
-        TextButton(onPressed: _clear, child: Text(tr('清空筛选')))
+        if (source.isEmpty)
+          Text(tr('学习中的标记会保存在这里。'))
+        else
+          TextButton(onPressed: _clear, child: Text(tr('清空筛选')))
       ] else
         for (final q in qs.take(shown))
           studyCard(
               child: ListTile(
                   title: Text(q.stem,
                       maxLines: 2, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(_subtitle(q, metrics)),
+                  subtitle: Text(_subtitle(q)),
                   trailing: kind == '错题'
                       ? IconButton(
                           tooltip: tr('移出错题本，保留复习排期'),
@@ -206,7 +307,7 @@ class _NotebooksPageState extends State<NotebooksPage> {
               initialValue: value,
               isExpanded: true,
               decoration: InputDecoration(labelText: label),
-              items: ['全部', ...values]
+              items: {'全部', ...values, value}
                   .map((s) => DropdownMenuItem(
                       value: s,
                       child: Text(tr(s), overflow: TextOverflow.ellipsis)))
@@ -223,15 +324,19 @@ class _NotebooksPageState extends State<NotebooksPage> {
       });
 
   String _mistakeLabel(Question question, LearningMetrics metrics) {
-    if (metrics.isRecoveredMistake(question)) return '已掌握，可归档';
-    if (metrics.isWrongToday(question)) return '今日刚错，优先订正';
+    if (metrics.isRecoveredMistake(question))
+      return usesEnglish ? 'Mastered' : '已掌握，可归档';
+    if (metrics.isWrongToday(question))
+      return usesEnglish ? 'Missed today' : '今日刚错，优先订正';
     final times = metrics.wrongAttempts(question);
+    if (usesEnglish)
+      return times >= 2 ? 'Missed $times times' : 'Review needed';
     return times >= 2 ? '已错 $times 次，重点巩固' : '待巩固';
   }
 
-  String _subtitle(Question question, LearningMetrics metrics) {
+  String _subtitle(Question question) {
     if (kind == '错题') {
-      return '${question.subject} · ${question.chapter} · ${_mistakeLabel(question, metrics)}';
+      return '${question.chapter} · ${_mistakeLabel(question, widget.metrics!)}';
     }
     if (kind == '笔记') {
       final note = store.learning.states[question.id]?.note.trim() ?? '';

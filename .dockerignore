@@ -5,3 +5,15 @@ mobile/.flutter-plugins
 mobile/.flutter-plugins-dependencies
 backend/*.sqlite3
 **/.DS_Store
+
+backend/*.sqlite3*
+backend/*.sqlite*
+backend/teeth_private/
+backend/lecture_private/
+backend/school_private/
+backend/question-bank-submissions/
+**/.env*
+**/reset-mail.json
+**/*.pem
+**/*.p12
+output/

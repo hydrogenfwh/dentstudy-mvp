@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,7 +6,12 @@ import 'package:file_picker/file_picker.dart';
 import '../../app/shared.dart';
 import '../../app/build_info.dart';
 import '../../app/language_selector.dart';
-import 'user_avatar.dart';
+import '../../app/theme_surfaces.dart';
+import '../notebooks/notebooks_page.dart';
+import '../statistics/statistics_page.dart';
+import 'profile_overview.dart';
+import 'account_deletion_page.dart';
+import 'policy_page.dart';
 import 'profile_editor.dart';
 import 'author_comments_page.dart';
 import 'author_records_page.dart';
@@ -13,7 +19,6 @@ import 'settings_page.dart';
 import 'question_bank_import_help.dart';
 import 'imported_bank_practice.dart';
 import 'question_bank_import_progress.dart';
-import 'text_bank_converter.dart';
 import 'alipay_checkout.dart';
 import 'vip_emblem.dart';
 import 'stone_wallet_page.dart';
@@ -22,9 +27,15 @@ import '../practice/practice_request.dart';
 import '../social/social_inbox_page.dart';
 import '../social/unread_dot.dart';
 
+part 'personal_bank_page.dart';
+
 class ProfilePage extends StatefulWidget {
+  static const studyDetail = RouteSettings(name: 'profile-study-detail');
+
   final StartPractice onStart;
-  const ProfilePage({super.key, required this.onStart});
+  final VoidCallback onPractice;
+  const ProfilePage(
+      {super.key, required this.onStart, required this.onPractice});
   @override
   State<ProfilePage> createState() => _ProfilePageState();
 }
@@ -32,22 +43,15 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   String get _session => '${store.userId}:${store.token}';
   late String observedSession;
-  bool importingBank = false;
-  QuestionBankImportStage importStage = QuestionBankImportStage.idle;
-  String importProgressDetail = '';
   bool isSubmissionAdmin = false;
   int? submissionCount;
   bool loadingProfile = false;
-  Map<String, dynamic> accountProfile = {};
+  final _profile = ValueNotifier<Map<String, dynamic>>({});
+  Map<String, dynamic> get accountProfile => _profile.value;
   Map<String, dynamic> paymentOffer = {};
-  int? stoneBalance;
-  int? dailyUploadRewardCount;
   bool openingAlipay = false;
   int? authorUserCount;
   // Keep the exact offset while this State survives a glass-style rebuild.
-  // PageStorage is intentionally disabled: an ancestor PageStorage bucket is
-  // also used by expandable profile tools and would otherwise restore the
-  // ListView's numeric offset as their boolean expanded state.
   final ScrollController _scrollController =
       ScrollController(keepScrollOffset: false);
 
@@ -63,6 +67,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void dispose() {
     store.removeListener(accountChanged);
+    _profile.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -71,30 +76,13 @@ class _ProfilePageState extends State<ProfilePage> {
     if (!mounted || observedSession == _session) return;
     observedSession = _session;
     setState(() {
-      accountProfile = {};
+      _profile.value = {};
       paymentOffer = {};
-      stoneBalance = null;
-      dailyUploadRewardCount = null;
       isSubmissionAdmin = false;
       submissionCount = null;
       authorUserCount = null;
     });
   }
-
-  void changed() {
-    if (mounted) setState(() {});
-  }
-
-  void updateImportProgress(QuestionBankImportStage stage, String detail) {
-    if (!mounted) return;
-    setState(() {
-      importStage = stage;
-      importProgressDetail = detail;
-    });
-  }
-
-  void clearImportProgress() =>
-      updateImportProgress(QuestionBankImportStage.idle, '');
 
   String readableImportError(Object error) =>
       error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
@@ -110,8 +98,9 @@ class _ProfilePageState extends State<ProfilePage> {
       return;
     }
     try {
+      final session = _session;
       final result = await store.questionBankSubmissions();
-      if (!mounted) return;
+      if (!mounted || session != _session || store.token.isEmpty) return;
       setState(() {
         isSubmissionAdmin = result['isAdmin'] == true;
         submissionCount = (result['submissions'] as List).length;
@@ -124,90 +113,21 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> refreshAccountData() async {
+    if (!mounted) return;
     await refreshProfile();
+    if (!mounted) return;
     await Future.wait([
       refreshSubmissionInbox(),
       refreshPaymentOffer(),
       refreshSocialBadge(),
-      refreshStoneBalance(),
     ]);
-  }
-
-  /// The account card is the quick way back to the stone wallet.  Fetch the
-  /// current balance independently of the profile so a rolling server update
-  /// cannot make an otherwise usable profile disappear.
-  Future<void> refreshStoneBalance() async {
-    if (store.token.isEmpty) {
-      if (mounted) {
-        setState(() {
-          stoneBalance = null;
-          dailyUploadRewardCount = null;
-        });
-      }
-      return;
-    }
-    final accountId = store.userId;
-    try {
-      final wallet = await store.stoneWallet();
-      if (mounted && store.userId == accountId) {
-        setState(() {
-          stoneBalance = (wallet['balance'] as num?)?.toInt();
-          dailyUploadRewardCount = _uploadRewardCount(wallet);
-        });
-      }
-    } catch (_) {
-      // Stone rewards are an optional enhancement to the profile. Keep the
-      // entry useful even if an old server has not exposed the wallet yet.
-      if (mounted && store.userId == accountId) {
-        setState(() {
-          stoneBalance = null;
-          dailyUploadRewardCount = null;
-        });
-      }
-    }
-  }
-
-  /// New servers supply an authoritative total that is independent of wallet
-  /// pagination.  Keep the ledger calculation only for an older server during
-  /// a rolling release, so the import affordance remains useful either way.
-  int _uploadRewardCount(Map<String, dynamic> wallet) {
-    final reported = wallet['uploadRewardCountToday'];
-    if (reported is num) {
-      final count = reported.toInt();
-      return count < 0 ? 0 : (count > 3 ? 3 : count);
-    }
-    return _uploadsRewardedToday(wallet);
-  }
-
-  /// A backward-compatible fallback for servers that predate
-  /// ``uploadRewardCountToday``. A temporarily unavailable wallet deliberately
-  /// renders an ellipsis rather than claiming a made-up "0/3".
-  int _uploadsRewardedToday(Map<String, dynamic> wallet) {
-    final now = DateTime.now().toUtc().add(const Duration(hours: 8));
-    final entries = wallet['items'];
-    if (entries is! List) return 0;
-    var count = 0;
-    for (final raw in entries.whereType<Map>()) {
-      final entry = Map<String, dynamic>.from(raw);
-      if (entry['reason'] != '上传题库') continue;
-      final createdAt = DateTime.tryParse(entry['createdAt'] as String? ?? '')
-          ?.toUtc()
-          .add(const Duration(hours: 8));
-      if (createdAt != null &&
-          createdAt.year == now.year &&
-          createdAt.month == now.month &&
-          createdAt.day == now.day) {
-        count++;
-      }
-    }
-    return count > 3 ? 3 : count;
   }
 
   Future<void> refreshProfile() async {
     if (store.token.isEmpty) {
       if (mounted) {
         setState(() {
-          accountProfile = {};
+          _profile.value = {};
           paymentOffer = {};
         });
       }
@@ -215,8 +135,10 @@ class _ProfilePageState extends State<ProfilePage> {
     }
     if (mounted) setState(() => loadingProfile = true);
     try {
+      final session = _session;
       final result = await store.profile();
-      if (mounted) setState(() => accountProfile = result);
+      if (mounted && session == _session)
+        setState(() => _profile.value = result);
     } catch (_) {
       // An older API must not block access to locally stored learning data.
     } finally {
@@ -247,7 +169,8 @@ class _ProfilePageState extends State<ProfilePage> {
       return;
     }
     final planId = plan['id'] as String? ?? '';
-    final price = plan['displayPrice'] as String? ?? '';
+    final priceFen = plan['priceFen'] as int;
+    final price = stoneMoney(priceFen);
     final title = tr(plan['name'] as String? ?? 'VIP');
     final description = tr(plan['description'] as String? ?? '');
     var agreed = false;
@@ -285,7 +208,8 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() => openingAlipay = true);
     try {
       final result = await store.createAlipayCheckout(planId,
-          mobileWeb: shouldUseAlipayWap());
+          expectedPriceFen: priceFen, mobileWeb: shouldUseAlipayWap());
+      if (result['amountFen'] != priceFen) throw Exception('订单已变更，请重新核对。');
       final checkoutUrl = result['checkoutUrl'];
       if (checkoutUrl is! String || !checkoutUrl.startsWith('https://')) {
         throw Exception('支付链接无效，请稍后重试');
@@ -337,380 +261,319 @@ class _ProfilePageState extends State<ProfilePage> {
     if (mounted) await refreshSubmissionInbox();
   }
 
-  Future<bool> ensureUploadAccount() async {
-    if (store.token.isNotEmpty) return true;
-    await showAccountDialog(context, onSuccess: refreshAccountData);
-    return mounted && store.token.isNotEmpty;
+  Future<void> _openRecords(String title, Widget Function() page) async {
+    await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+            settings: ProfilePage.studyDetail,
+            builder: (_) => Scaffold(
+                appBar: AppBar(title: Text(title)),
+                body: ListenableBuilder(
+                    listenable: store, builder: (_, __) => page()))));
   }
 
-  Future<void> importAndSyncQuestionBank(
-      {required String filename, required String content}) async {
-    updateImportProgress(QuestionBankImportStage.validating, '正在核对题干、选项与答案…');
-    // Yield to the event loop before the synchronous normalisation work. The
-    // staged UI is therefore visible, while each transition still maps to real
-    // work instead of a fabricated upload percentage.
-    final prepared =
-        await Future(() => store.prepareQuestionBankImport(content));
-    final alreadyImported = store.hasImportedQuestionBank(prepared);
-    updateImportProgress(
-        QuestionBankImportStage.saving,
-        alreadyImported
-            ? '已发现相同题库，正在恢复本机练习…'
-            : '正在保存 ${prepared.questions.length} 道题到本机练习…');
-    final imported = alreadyImported
-        ? prepared.questions.length
-        : await store.importPreparedQuestionBank(prepared);
-    updateImportProgress(QuestionBankImportStage.syncing, '正在完成导入保存…');
-    try {
-      final submitted = await store.submitQuestionBank(
-          filename: filename, content: prepared.content);
-      updateImportProgress(
-          QuestionBankImportStage.complete,
-          submitted['duplicate'] == true
-              ? '已恢复 $imported 道题；这份题库此前已保存。'
-              : '已导入 $imported 道题，现在可以开始练习。');
-      if (mounted) {
-        message(
-            context,
-            submitted['duplicate'] == true
-                ? '已导入 $imported 道题；这份题库此前已保存。'
-                : '已导入 $imported 道题，现在可以开始练习。');
-      }
-      await Future.wait([refreshSubmissionInbox(), refreshStoneBalance()]);
-    } catch (error) {
-      updateImportProgress(
-          QuestionBankImportStage.partial, '已导入 $imported 道题，但云端保存暂未完成。');
-      if (mounted) {
-        message(
-            context, '已导入 $imported 道题；云端保存未完成：${readableImportError(error)}');
-      }
-    }
+  Future<void> _personalBank() async {
+    await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+            settings: ProfilePage.studyDetail,
+            builder: (_) => _PersonalBankPage(
+                onStart: widget.onStart,
+                onAccountChanged: refreshAccountData)));
   }
 
-  Future<void> pickQuestionBank() async {
-    setState(() {
-      importingBank = true;
-      importStage = QuestionBankImportStage.reading;
-      importProgressDetail = '请选择需要导入的 JSON 题库…';
-    });
-    try {
-      final picked = await FilePicker.platform.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: const ['json'],
-          withData: true);
-      if (picked == null) {
-        clearImportProgress();
-        return;
-      }
-      final file = picked.files.single;
-      if (!file.name.toLowerCase().endsWith('.json') || file.bytes == null) {
-        throw Exception('请选择可以读取的 .json 题库文件');
-      }
-      updateImportProgress(
-          QuestionBankImportStage.reading, '正在读取 ${file.name}…');
-      final content = utf8.decode(file.bytes!, allowMalformed: false);
-      if (!await ensureUploadAccount()) {
-        clearImportProgress();
-        return;
-      }
-      await importAndSyncQuestionBank(filename: file.name, content: content);
-    } on FormatException {
-      updateImportProgress(
-          QuestionBankImportStage.failed, '文件编码无法识别，请保存为 UTF-8 后重试。');
-      if (mounted) message(context, '文件编码无法识别，请保存为 UTF-8 后重试。');
-    } catch (error) {
-      updateImportProgress(
-          QuestionBankImportStage.failed, readableImportError(error));
-      if (mounted) message(context, readableImportError(error));
-    } finally {
-      if (mounted) setState(() => importingBank = false);
-    }
+  Future<void> _services() async {
+    if (store.token.isEmpty) return;
+    final session = _session;
+    await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => StoneWalletPage(
+                    membership: ValueListenableBuilder<Map<String, dynamic>>(
+                  valueListenable: _profile,
+                  builder: (context, info, _) {
+                    if (!mounted ||
+                        session != _session ||
+                        store.token.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return _AuthorPaymentEntryCard(
+                      isVip: info['isVip'] == true,
+                      vipTrial: info['vipTrial'] == true,
+                      vipExpiresAt: info['vipExpiresAt'] as String?,
+                      vipLifetime: info['vipLifetime'] == true,
+                      onOpen: () async {
+                        if (!mounted || session != _session) return;
+                        await showPaymentOptions();
+                      },
+                    );
+                  },
+                ))));
+    if (mounted && session == _session) await refreshAccountData();
   }
 
-  Future<void> importFromWordOrText() async {
-    final choice = await showModalBottomSheet<String>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheetContext) => SafeArea(
-            child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text('从 Word / 纯文字生成题库',
-                      style:
-                          TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Text('支持 .docx、.txt 或直接粘贴文字；请先确认文件能按题目格式读取。',
-                      style: TextStyle(color: Colors.blueGrey)),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                      onPressed: () => Navigator.pop(sheetContext, 'file'),
-                      icon: const Icon(Icons.upload_file_outlined),
-                      label: Text('选择 Word / 文本文件')),
-                  TextButton.icon(
-                      onPressed: () => Navigator.pop(sheetContext, 'paste'),
-                      icon: const Icon(Icons.paste_outlined),
-                      label: Text('直接粘贴纯文字'))
-                ]))));
-    if (choice == null || !mounted) return;
-    setState(() {
-      importingBank = true;
-      importStage = QuestionBankImportStage.reading;
-      importProgressDetail =
-          choice == 'file' ? '请选择 Word 或 TXT 文件…' : '正在准备文字转换…';
-    });
-    try {
-      String sourceText;
-      String sourceName;
-      if (choice == 'file') {
-        final picked = await FilePicker.platform.pickFiles(
-            type: FileType.custom,
-            allowedExtensions: const ['docx', 'txt'],
-            withData: true);
-        if (picked == null) {
-          clearImportProgress();
-          return;
-        }
-        final file = picked.files.single;
-        final extension = file.extension?.toLowerCase();
-        if (file.bytes == null || !const ['docx', 'txt'].contains(extension)) {
-          throw Exception('仅支持 .docx 或 .txt；暂不支持 .doc、PDF、图片');
-        }
-        if (file.bytes!.length > maxTextSourceBytes) {
-          throw Exception('Word / 文本文件不能超过 5 MB');
-        }
-        updateImportProgress(
-            QuestionBankImportStage.reading, '正在读取 ${file.name}…');
-        sourceText = extension == 'docx'
-            ? await Future(() => extractDocxText(file.bytes!))
-            : utf8.decode(file.bytes!, allowMalformed: false);
-        sourceName = file.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
-      } else {
-        sourceText = '';
-        sourceName = '文字转换题库';
-      }
-      updateImportProgress(
-          QuestionBankImportStage.validating, '已读取内容，请确认题目格式…');
-      if (!await ensureUploadAccount()) {
-        clearImportProgress();
-        return;
-      }
-      final converted = await showTextBankConverter(context,
-          initialText: sourceText,
-          initialName: sourceName, aiConvert: (request) async {
-        updateImportProgress(
-            QuestionBankImportStage.validating, 'AI 正在核对原文中的题干、选项与答案…');
-        final result = await store.prepareQuestionBankWithAi(
-            text: request.text,
-            name: request.name,
-            subject: request.subject,
-            chapter: request.chapter,
-            mode: request.mode);
-        return TextBankConversion(
-            filename: result['filename'] as String,
-            content: result['content'] as String);
-      });
-      if (converted == null || !mounted) {
-        clearImportProgress();
-        return;
-      }
-      await importAndSyncQuestionBank(
-          filename: converted.filename, content: converted.content);
-    } on FormatException {
-      updateImportProgress(
-          QuestionBankImportStage.failed, '文本编码无法识别，请保存为 UTF-8 后重试。');
-      if (mounted) message(context, '文本编码无法识别，请保存为 UTF-8 后重试。');
-    } catch (error) {
-      updateImportProgress(
-          QuestionBankImportStage.failed, readableImportError(error));
-      if (mounted) message(context, readableImportError(error));
-    } finally {
-      if (mounted) setState(() => importingBank = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      PageBody(controller: _scrollController, children: profile());
-  List<Widget> profile() => [
-        const SizedBox(height: 24),
-        box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          LayoutBuilder(builder: (context, constraints) {
-            final colors = Theme.of(context).colorScheme;
-            final nickname = accountProfile['nickname'] as String? ?? '齿间同学';
-            final university = accountProfile['university'] as String? ?? '';
-            final identity = Row(children: [
-              UserAvatar(
-                  value: accountProfile['avatar'] as String? ?? 'book',
-                  radius: 34,
-                  vip: accountProfile['isVip'] == true),
-              const SizedBox(width: 16),
-              Expanded(
-                  child: Column(
+  Future<void> _account() async {
+    final owner = store.userId;
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (context) {
+      return ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            return Scaffold(
+              appBar: AppBar(title: Text(usesEnglish ? 'Account' : '账号管理')),
+              body: PageBody(children: [
+                const SizedBox(height: 16),
+                if (store.userId == owner && store.userId != 'guest') ...[
+                  box(Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(
-                        store.needsSignIn
-                            ? tr('登录已过期')
-                            : (store.token.isEmpty ? '访客同学' : nickname),
-                        style: TextStyle(
-                            fontSize: 23,
-                            fontWeight: FontWeight.w700,
-                            color: colors.onSurface)),
-                    const SizedBox(height: 5),
-                    Text(
-                        store.needsSignIn
-                            ? tr('学习记录保存在本机，重新登录后继续同步。')
-                            : store.token.isEmpty
-                                ? '把进步留在每一天'
-                                : (university.isEmpty ? '填写你的就读院校' : university),
-                        style: TextStyle(color: colors.onSurfaceVariant)),
-                  ])),
-            ]);
-            final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-              _StoneWalletEntry(
-                  balance: stoneBalance,
-                  onPressed: () async {
-                    await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const StoneWalletPage()));
-                    if (mounted) await refreshStoneBalance();
-                  }),
-              _ProfileMessageButton(onPressed: openSocialInbox),
-              IconButton(
-                  tooltip: tr('编辑个人资料'),
-                  onPressed: loadingProfile ? null : editProfile,
-                  icon: const Icon(Icons.edit_outlined))
-            ]);
-            if (constraints.maxWidth < 460) {
-              return Column(
+                        Text(store.email,
+                            style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 10),
+                        Text(progressLabel(store, english: usesEnglish)),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                            onPressed: store.syncing
+                                ? null
+                                : () async {
+                                    await safely(context, store.logout);
+                                    if (!mounted) return;
+                                    if (context.mounted &&
+                                        store.userId == 'guest') {
+                                      Navigator.pop(context);
+                                    }
+                                    await refreshAccountData();
+                                  },
+                            icon: const Icon(Icons.logout),
+                            label:
+                                Text(tr(store.needsSignIn ? '切换到访客' : '退出登录')))
+                      ])),
+                  if (store.token.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    box(ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.person_remove_outlined),
+                        title: Text(tr('删除账号')),
+                        subtitle: Text(tr('确认身份后永久删除账号及关联数据')),
+                        onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const AccountDeletionPage())))),
+                  ],
+                ] else
+                  Text(usesEnglish
+                      ? 'Account changed. Return to Profile.'
+                      : '账号已切换，请返回「我的」。')
+              ]),
+            );
+          });
+    }));
+  }
+
+  Widget _shortcut(String key, IconData icon, String title, VoidCallback open) {
+    return Expanded(
+        child: TextButton(
+            key: ValueKey(key),
+            style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.onSurface,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 2, vertical: 8)),
+            onPressed: open,
+            child: Column(children: [
+              Icon(icon,
+                  size: 23, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 6),
+              Text(title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 14, height: 1.3)),
+            ])));
+  }
+
+  Widget _row(String key, IconData icon, String title, VoidCallback? open,
+      {String? hint}) {
+    final colors = Theme.of(context).colorScheme;
+    return ListTile(
+      key: ValueKey(key),
+      contentPadding: EdgeInsets.zero,
+      horizontalTitleGap: 10,
+      minLeadingWidth: 24,
+      leading: Icon(icon, color: colors.primary, size: 22),
+      title: Text(title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+      subtitle: hint == null
+          ? null
+          : Text(hint,
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant)),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 21),
+      onTap: open,
+    );
+  }
+
+  Widget _section(String title, List<Widget> rows) {
+    final colors = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+          padding: const EdgeInsets.fromLTRB(4, 22, 0, 9),
+          child: Text(title,
+              style: TextStyle(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600))),
+      StudySurface(
+          tint: backgroundTint,
+          glass: store.glassEnabled,
+          borderColor: colors.onSurface.withAlpha(18),
+          color: colors.surface,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+          child: Column(children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i != 0) const Divider(height: 1),
+              rows[i],
+            ]
+          ]))
+    ]);
+  }
+
+  Widget _learning() =>
+      _section(usesEnglish ? 'Study and profile' : '学习记录与个人资料', [
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(children: [
+              _shortcut(
+                  'profile-wrong-entry',
+                  Icons.fact_check_outlined,
+                  tr('错题'),
+                  () => _openRecords(
+                      tr('题本'), () => NotebooksPage(onStart: widget.onStart))),
+              _shortcut(
+                  'profile-favorites-entry',
+                  Icons.bookmark_border_rounded,
+                  tr('收藏'),
+                  () => _openRecords(
+                      tr('题本'),
+                      () => NotebooksPage(
+                          onStart: widget.onStart, initialKind: '收藏'))),
+              _shortcut(
+                  'profile-history-entry',
+                  Icons.bar_chart_rounded,
+                  usesEnglish ? 'Activity' : '学习记录',
+                  () => _openRecords(
+                      tr('学情'), () => StatisticsPage(onStart: widget.onStart))),
+            ])),
+        _row('profile-bank-entry', Icons.folder_open_outlined,
+            usesEnglish ? 'My question banks' : '个人题库', _personalBank,
+            hint: usesEnglish ? 'Import or practise' : '导入题库、练习已导入的题目'),
+        if (store.token.isNotEmpty)
+          _row('profile-edit-entry', Icons.person_outline_rounded, tr('编辑个人资料'),
+              loadingProfile ? null : editProfile),
+      ]);
+
+  Widget _preferences() =>
+      _section(usesEnglish ? 'Preferences and appearance' : '偏好与外观', [
+        _row(
+            'profile-settings-entry',
+            Icons.settings_outlined,
+            tr('设置'),
+            () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const SettingsPage())),
+            hint: usesEnglish
+                ? 'Study, theme, language and companion'
+                : '学习设置、主题、语言与备考搭子'),
+      ]);
+
+  Widget _accounts() =>
+      _section(usesEnglish ? 'Services and account' : '服务与账户', [
+        if (store.userId != 'guest')
+          _row('profile-account-entry', Icons.manage_accounts_outlined,
+              usesEnglish ? 'Manage account' : '账号管理', _account),
+        _row(
+            'profile-policy-entry',
+            Icons.policy_outlined,
+            tr('服务与规则'),
+            () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const PolicyPage()))),
+      ]);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: store,
+      builder: (context, _) =>
+          PageBody(controller: _scrollController, children: [
+            const SizedBox(height: 16),
+            ProfileOverview(
+              profile: accountProfile,
+              onPractice: widget.onPractice,
+              accountAction: store.token.isNotEmpty
+                  ? Row(mainAxisSize: MainAxisSize.min, children: [
+                      _ProfileMessageButton(onPressed: openSocialInbox),
+                      IconButton(
+                        key: const ValueKey('stone-wallet-entry'),
+                        tooltip: usesEnglish
+                            ? 'Stone wallet and membership'
+                            : '羟基磷灰石与会员',
+                        onPressed: _services,
+                        icon: const StoneIcon(size: 29),
+                      ),
+                    ])
+                  : TextButton(
+                      onPressed: () => showAccountDialog(context,
+                          onSuccess: refreshAccountData),
+                      child: Text(tr(store.needsSignIn ? '重新登录' : '登录 / 注册'))),
+            ),
+            LayoutBuilder(builder: (context, constraints) {
+              final tools = Column(children: [_preferences(), _accounts()]);
+              if (constraints.maxWidth < 640) {
+                return Column(children: [_learning(), tools]);
+              }
+              return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    identity,
-                    if (store.token.isNotEmpty)
-                      Align(alignment: Alignment.centerRight, child: actions),
+                    Expanded(child: _learning()),
+                    const SizedBox(width: 20),
+                    Expanded(child: tools),
                   ]);
-            }
-            return Row(children: [
-              Expanded(child: identity),
-              if (store.token.isNotEmpty) actions
-            ]);
-          }),
-          if (store.email.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(
-                  child: Text(store.email,
-                      style: TextStyle(
-                          fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant))),
-              TextButton(
-                  onPressed: store.syncing
-                      ? null
-                      : () async {
-                          await safely(context, store.logout);
-                          await refreshAccountData();
-                        },
-                  child: Text(tr(store.needsSignIn ? '切换到访客' : '退出登录')))
-            ])
-          ],
-          if (store.token.isEmpty) ...[
-            const SizedBox(height: 16),
-            FilledButton.icon(
-                onPressed: () =>
-                    showAccountDialog(context, onSuccess: refreshAccountData),
-                icon: const Icon(Icons.person_outline),
-                label: Text(tr(store.needsSignIn ? '重新登录' : '登录 / 注册')))
-          ]
-        ])),
-        if (store.token.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          _AuthorPaymentEntryCard(
-              isVip: accountProfile['isVip'] == true,
-              vipTrial: accountProfile['vipTrial'] == true,
-              vipExpiresAt: accountProfile['vipExpiresAt'] as String?,
-              vipLifetime: accountProfile['vipLifetime'] == true,
-              onOpen: showPaymentOptions),
-        ],
-        const SizedBox(height: 16),
-        box(ListTile(
-            key: const ValueKey('profile-settings-entry'),
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.settings_outlined, color: teal),
-            title: Text(tr('设置')),
-            subtitle: Text(tr('主题与外观、学习设置、服务与规则')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const SettingsPage())))),
-        heading('导入题库'),
-        box(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(tr('上传一次即可导入本机练习，并同步到仅作者可见的私密审核箱。')),
-          const SizedBox(height: 8),
-          Text(tr('不会自动进入公开题库。请仅上传你有权分享的资料；不要上传含个人隐私、受限或来源不明的内容。'),
-              style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
-          const QuestionBankImportHelp(),
-          const TextBankSourceRequirements(),
-          const SizedBox(height: 14),
-          Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                FilledButton.icon(
-                    onPressed: importingBank ? null : pickQuestionBank,
-                    icon: const Icon(Icons.upload_file_outlined),
-                    label: Text(tr(importingBank ? '正在处理…' : '上传 JSON 题库'))),
-                _UploadStoneRewardHint(used: dailyUploadRewardCount),
-              ]),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-              onPressed: importingBank ? null : importFromWordOrText,
-              icon: const Icon(Icons.description_outlined),
-              label: Text(tr('我只有 Word / 纯文字'))),
-          if (importStage != QuestionBankImportStage.idle)
-            QuestionBankImportProgress(
-                stage: importStage, detail: importProgressDetail),
-        ])),
-        if (store.importedQuestions.isNotEmpty)
-          ImportedBankPractice(onStart: widget.onStart),
-        if (isSubmissionAdmin) ...[
-          heading('作者管理'),
-          box(Column(children: [
-            ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.people_outline),
-                title: Text(
-                    '用户目录${authorUserCount == null ? '' : ' · $authorUserCount 人'}'),
-                subtitle: Text('查看昵称、院校与邮箱'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openAuthorRecords(AuthorRecordKind.users)),
-            const Divider(),
-            ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(
-                    '题库投稿箱${submissionCount == null ? '' : ' · $submissionCount 份'}'),
-                subtitle: Text('查看用户提交的题库'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openAuthorRecords(AuthorRecordKind.submissions)),
-            const Divider(),
-            ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.forum_outlined),
-                title: Text(tr('评论管理')),
-                subtitle: Text(tr('查看发布者、题目与评论')),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const AuthorCommentsPage()))),
-          ]))
-        ],
-        const SizedBox(height: 20),
-        const Text(
-            '齿间 DentStudy · ${BuildInfo.version}\n更新于 ${BuildInfo.builtAt}',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
-      ];
+            }),
+            if (store.token.isNotEmpty && isSubmissionAdmin) ...[
+              heading('作者管理'),
+              box(Column(children: [
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.people_outline),
+                    title: Text(
+                        '用户目录${authorUserCount == null ? '' : ' · $authorUserCount 人'}'),
+                    subtitle: Text('查看昵称、院校与邮箱'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openAuthorRecords(AuthorRecordKind.users)),
+                const Divider(),
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(
+                        '题库投稿箱${submissionCount == null ? '' : ' · $submissionCount 份'}'),
+                    subtitle: Text('查看用户提交的题库'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () =>
+                        openAuthorRecords(AuthorRecordKind.submissions)),
+                const Divider(),
+                ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.forum_outlined),
+                    title: Text(tr('评论管理')),
+                    subtitle: Text(tr('查看发布者、题目与评论')),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const AuthorCommentsPage()))),
+              ]))
+            ],
+            const SizedBox(height: 20),
+            const Text(
+                '齿间 DentStudy · ${BuildInfo.version}\n更新于 ${BuildInfo.builtAt}',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+          ]));
 
   Future<void> editProfile() async {
     await showProfileEditor(context, initialProfile: accountProfile);
@@ -718,8 +581,7 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 }
 
-/// Membership details are available to every signed-in learner.  Checkout is
-/// intentionally unavailable while the question bank is being prepared.
+/// The wallet supplies the checkout permissions for the signed-in learner.
 class _AuthorPaymentEntryCard extends StatelessWidget {
   final bool isVip;
   final bool vipTrial;
@@ -752,20 +614,25 @@ class _AuthorPaymentEntryCard extends StatelessWidget {
               child: Text(
                   tr(vipTrial
                       ? '新用户 7 天 VIP 体验'
-                      : (isVip ? '你已经是 VIP 会员' : '会员支付')),
+                      : (isVip ? '你已经是 VIP 会员' : '会员详情')),
                   style: const TextStyle(
                       fontSize: 16, fontWeight: FontWeight.w800))),
-          Text(tr('会员详情'),
-              style: TextStyle(fontSize: 11.5, color: Colors.blueGrey))
         ]),
         const SizedBox(height: 10),
         if (isVip) ...[
-          Text(_validity, style: const TextStyle(color: Colors.blueGrey)),
+          Text(_validity,
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
           const SizedBox(height: 10),
         ],
         if (!isVip) ...[
-          Text(tr('题库还在搭建，请勿充值。'),
-              style: TextStyle(color: Colors.deepOrange, fontSize: 12.5)),
+          Text(
+              usesEnglish
+                  ? 'Choose a plan when you need it. No automatic renewal.'
+                  : '按需选择会员方案，到期不自动扣款。',
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 13)),
           const SizedBox(height: 10),
         ],
         SizedBox(
@@ -773,7 +640,7 @@ class _AuthorPaymentEntryCard extends StatelessWidget {
             child: FilledButton.icon(
                 onPressed: onOpen,
                 icon: const VipEmblem(size: 23),
-                label: Text(tr(isVip ? '查看续费方案' : '了解会员详情'))))
+                label: Text(tr(isVip && !vipLifetime ? '查看续费方案' : '了解会员详情'))))
       ]));
 }
 
@@ -793,104 +660,21 @@ class _ProfileMessageButton extends StatelessWidget {
               child: const Icon(Icons.forum_outlined))));
 }
 
-/// Keeps the question-bank reward rule beside the action that earns it.  The
-/// count comes from the signed-in user's stone ledger and never exposes a
-/// submission or reward record belonging to somebody else.
-class _UploadStoneRewardHint extends StatelessWidget {
-  final int? used;
-
-  const _UploadStoneRewardHint({required this.used});
-
-  @override
-  Widget build(BuildContext context) {
-    final count = used == null ? '…' : '$used';
-    return Semantics(
-        label: '每日上传题库成功获得一颗羟基磷灰石，今日已获得 $count 颗，上限 3 颗',
-        child: Container(
-            key: const ValueKey('question-bank-upload-stone-reward'),
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-            decoration: BoxDecoration(
-                color: const Color(0xfffff6d9),
-                borderRadius: BorderRadius.circular(12),
-                border:
-                    Border.all(color: const Color(0xffd9a42a).withAlpha(110))),
-            child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  Text('每日上传成功',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  const SizedBox(width: 4),
-                  const StoneCoinIcon(size: 18),
-                  const SizedBox(width: 2),
-                  Text('+1',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                  Text(' · 上限 ', style: TextStyle(fontSize: 12)),
-                  Text('$count/3',
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w800)),
-                ])));
-  }
-}
-
-/// A compact balance affordance in the profile card.  It deliberately uses
-/// the supplied tooth-coin artwork rather than a generic material icon, so
-/// the same currency is recognizable before the learner opens the wallet.
-class _StoneWalletEntry extends StatelessWidget {
-  final int? balance;
-  final VoidCallback onPressed;
-
-  const _StoneWalletEntry({required this.balance, required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    final label = balance == null ? '羟基磷灰石' : '羟基磷灰石余额 $balance 颗';
-    return Semantics(
-        button: true,
-        label: label,
-        child: Tooltip(
-            message: label,
-            child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                    key: const ValueKey('stone-wallet-entry'),
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: onPressed,
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 7),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Container(
-                              width: 30,
-                              height: 30,
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                  color: const Color(0xfffff4c9),
-                                  borderRadius: BorderRadius.circular(15)),
-                              child: const StoneIcon(size: 26)),
-                          const SizedBox(width: 5),
-                          Text(balance?.toString() ?? '…',
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.onSurface,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800)),
-                        ]))))));
-  }
-}
-
 Future<void> showAccountDialog(BuildContext context,
     {Future<void> Function()? onSuccess}) async {
   bool remember = store.prefs.getBool('rememberPassword') ?? true;
   final email = TextEditingController(
           text: store.needsSignIn
               ? store.email
-              : (remember ? store.prefs.getString('rememberedEmail') ?? '' : '')),
+              : (remember
+                  ? store.prefs.getString('rememberedEmail') ?? ''
+                  : '')),
       password = TextEditingController(),
       confirmPassword = TextEditingController();
+  String? resetEmail;
+  DateTime? resendAt;
   bool register = false,
+      recovering = false,
       busy = false,
       authenticated = false,
       justRegistered = false;
@@ -899,7 +683,18 @@ Future<void> showAccountDialog(BuildContext context,
       context: context,
       barrierDismissible: false,
       builder: (c) => StatefulBuilder(
-          builder: (c, set) => AlertDialog(
+          builder: (c, set) => recovering
+              ? _PasswordRecovery(
+                  email: email,
+                  resendAt: resetEmail == email.text.trim().toLowerCase()
+                      ? resendAt
+                      : null,
+                  onSent: (next) {
+                    resetEmail = email.text.trim().toLowerCase();
+                    resendAt = next;
+                  },
+                  onBack: () => set(() => recovering = false))
+              : AlertDialog(
                   title: Text(tr(register ? '创建学习账号' : '登录学习账号')),
                   content: AutofillGroup(
                       onDisposeAction: AutofillContextAction.cancel,
@@ -955,13 +750,25 @@ Future<void> showAccountDialog(BuildContext context,
                               decoration:
                                   InputDecoration(labelText: tr('确认密码'))),
                           SizedBox(height: 10),
-                          Text(tr('务必记住密码，目前忘记密码无法找回！！！'),
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.deepOrange))
-                        ],
-                        SizedBox(height: 10),
+                          Text(tr('请使用本人常用邮箱，重置密码时需要接收邮件。'),
+                              style: const TextStyle(fontSize: 12)),
+                          const SizedBox(height: 10),
+                        ] else
+                          Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          FocusScope.of(c).unfocus();
+                                          password.clear();
+                                          confirmPassword.clear();
+                                          set(() {
+                                            error = null;
+                                            recovering = true;
+                                          });
+                                        },
+                                  child: Text(tr('找回密码')))),
                         CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
                             controlAffinity: ListTileControlAffinity.leading,
@@ -1040,4 +847,139 @@ Future<void> showAccountDialog(BuildContext context,
     }
   }
   if (context.mounted) await onSuccess?.call();
+}
+
+class _PasswordRecovery extends StatefulWidget {
+  final TextEditingController email;
+  final DateTime? resendAt;
+  final ValueChanged<DateTime> onSent;
+  final VoidCallback onBack;
+
+  const _PasswordRecovery({
+    required this.email,
+    required this.resendAt,
+    required this.onSent,
+    required this.onBack,
+  });
+
+  @override
+  State<_PasswordRecovery> createState() => _PasswordRecoveryState();
+}
+
+class _PasswordRecoveryState extends State<_PasswordRecovery> {
+  Timer? countdown;
+  int remaining = 0;
+  bool busy = false;
+  bool sent = false;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    final next = widget.resendAt;
+    if (next != null && next.isAfter(DateTime.now())) {
+      sent = true;
+      startCountdown((next.difference(DateTime.now()).inMilliseconds / 1000).ceil());
+    }
+  }
+
+  void startCountdown(int seconds) {
+    countdown?.cancel();
+    remaining = seconds;
+    countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() => remaining = (seconds - timer.tick).clamp(0, seconds));
+      if (remaining == 0) timer.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    countdown?.cancel();
+    super.dispose();
+  }
+
+  Future<void> send() async {
+    if (busy || remaining > 0) return;
+    final address = widget.email.text.trim();
+    if (address.length > 254 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(address)) {
+      setState(() => error = '请输入有效的邮箱地址');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      sent = false;
+      error = null;
+    });
+    try {
+      await store.requestPasswordReset(address);
+      if (!mounted) return;
+      widget.onSent(DateTime.now().add(const Duration(seconds: 60)));
+      setState(() {
+        sent = true;
+        startCountdown(60);
+      });
+    } catch (_) {
+      // A backend error can contain private details. Never echo it here.
+      if (mounted) setState(() => error = '暂时无法发送，请稍后重试或联系作者。');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final label = busy
+        ? tr('发送中…')
+        : remaining > 0
+            ? '${tr('重新发送')} (${remaining}s)'
+            : tr(sent ? '重新发送' : '发送重置邮件');
+    return AlertDialog(
+        scrollable: true,
+        title: Text(tr('找回密码')),
+        content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(tr('请输入注册邮箱，通过邮件中的链接设置新密码。'),
+                  style: theme.textTheme.bodyMedium),
+              const SizedBox(height: 16),
+              TextField(
+                  controller: widget.email,
+                  readOnly: busy || remaining > 0,
+                  keyboardType: TextInputType.emailAddress,
+                  autocorrect: false,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => send(),
+                  onChanged: (_) {
+                    if (error != null || sent) {
+                      setState(() {
+                        sent = false;
+                        error = null;
+                      });
+                    }
+                  },
+                  decoration: InputDecoration(labelText: tr('注册邮箱'))),
+              if (error != null || sent) ...[
+                const SizedBox(height: 16),
+                Semantics(
+                    liveRegion: true,
+                    child: Text(
+                        tr(error ?? '如该邮箱已注册，请查收 DENTSTUDY 邮件。链接 30 分钟内有效，只能使用一次。未收到时请检查垃圾邮件。'),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                            color: error != null ? colors.error : colors.primary)))
+              ]
+            ]),
+        actions: [
+          TextButton(
+              onPressed: busy ? null : widget.onBack,
+              child: Text(tr('返回登录'))),
+          FilledButton(
+              onPressed: busy || remaining > 0 ? null : send,
+              child: Text(label))
+        ]);
+  }
 }

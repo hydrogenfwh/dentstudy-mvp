@@ -33,22 +33,21 @@ class WenzhouProofreadTests(unittest.TestCase):
                               ('下颌第一磨牙的面形态', '下颌第一磨牙的𬌗面形态')]:
             self.assertEqual(key(before), key(after))
 
-    def test_published_text_and_paired_answers_use_the_correct_glyph(self):
+    def test_preserved_lecture_packs_use_the_correct_glyph(self):
         payload = json.loads((SCRIPTS.parent / 'mobile/assets/school_library.json').read_text())
         school = next(s for s in payload['schools'] if s['id'] == 'wenzhou-medical-university')
-        items = {q['id']: q for d in school['documents'] for q in d.get('recalledItems', [])}
-        self.assertEqual(len(items), 466)
-        self.assertGreaterEqual(sum(bool(q.get('answer')) for q in items.values()), 252)
-        half = items['WZ-R-197-35']['answer']
+        lectures = {d['id']: d['text'] for d in school['documents'] if d['section'] == 'materials'}
+        self.assertEqual(len(lectures), 22)
+        half = lectures['WZ-M-199-206']
         for expected in ['由颊、舌侧', '卡环臂', '𬌗支托', '前后有缺隙']:
             self.assertIn(expected, half)
-        adjustment = items['WZ-R-198-52']['answer']
+        adjustment = lectures['WZ-M-207-242']
         for expected in ['对𬌗牙', '𬌗边缘嵴', '保持𬌗面形态', '前伸𬌗后牙的𬌗干扰']:
             self.assertIn(expected, adjustment)
-        for document in school['documents']:
-            self.assertNotRegex(document['text'], r'[骀殆]|卡环臀|舌例|牙髋')
-        self.assertTrue(items['WZ-R-023-13']['answer'])
-        self.assertTrue(items['WZ-R-160-22']['answer'])
+        for text in lectures.values():
+            self.assertNotRegex(text, r'[骀殆]|卡环臀|舌例|牙髋')
+        self.assertIn('下颌第一磨牙的𬌗面形态', lectures['WZ-M-029-037'])
+        self.assertIn('影响种植体骨结合的因素', lectures['WZ-M-165-196'])
 
 
 if __name__ == '__main__':

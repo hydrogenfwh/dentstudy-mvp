@@ -166,11 +166,14 @@ def build(bench, target):
         existing = json.loads(target.read_text())
         payload['schools'].extend(s for s in existing['schools']
                                  if s['id'] != 'dalian-medical-university')
+    if target.resolve() == (ROOT / 'mobile/assets/school_library.json').resolve():
+        from import_school_exams import protect
+        protect(payload, ROOT / 'backend/school_private/exams.json')
     target.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + '\n')
     package(target)
     return {'documents': len(ordered), 'sections': dict(Counter(d['section'] for d in ordered)),
             'originalMaterialDocuments': original_material_count, 'mergedMaterialBundles': len(bundles),
-            'readableDocuments': sum(bool(d['text']) for d in ordered),
+            'readableDocuments': sum(bool(d.get('text') or d.get('hasText')) for d in ordered),
             'bytes': target.stat().st_size,
             'sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
             'newScoredQuestions': 0}

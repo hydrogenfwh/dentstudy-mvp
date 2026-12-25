@@ -46,6 +46,35 @@ Future<StudyStore> freshStore() async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('resuming with an unavailable bank keeps the draft for retry',
+      (tester) async {
+    final local = await freshStore();
+    final companionEnabled = app.store.xiaochiEnabled;
+    addTearDown(() => app.store.xiaochiEnabled = companionEnabled);
+    app.store
+      ..prefs = local.prefs
+      ..questions = []
+      ..drafts = {}
+      ..xiaochiEnabled = false;
+    final draft = {
+      'id': 'missing-bank',
+      'kind': 'today',
+      'questionIds': ['offline-id'],
+      'answers': {'offline-id': 'B'},
+    };
+    await app.store.saveDraft(draft);
+    await tester.pumpWidget(const MaterialApp(home: Home()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('today-plan-action')));
+    await tester.tap(find.byKey(const ValueKey('today-plan-action')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保留草稿'));
+    await tester.pumpAndSettle();
+    final saved = jsonDecode(local.prefs.getString('account:guest')!) as Map;
+    expect(saved['drafts']['missing-bank']['answers'], {'offline-id': 'B'});
+    await tester.pumpWidget(const SizedBox());
+    app.store.drafts = {};
+  });
   testWidgets(
       'theme selection refreshes foreground and pale background together',
       (tester) async {
@@ -100,6 +129,12 @@ void main() {
     expect(find.text('继续学习'), findsOneWidget);
     expect(find.text('返回今日'), findsOneWidget);
     expect(find.textContaining('下次复习'), findsOneWidget);
+    final answeredAt = DateTime.parse(store.events.single['at'] as String);
+    final tomorrow = dayOf(answeredAt.add(const Duration(days: 1)));
+    expect(store.learning.states['q0']!.due, tomorrow);
+    expect(find.text('本组下次复习 · $tomorrow'), findsOneWidget);
+    expect(find.text('全库待复习 0 题'), findsOneWidget);
+    expect(find.textContaining('本组先复习'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await journal.close();
     expect(store.drafts, isEmpty);

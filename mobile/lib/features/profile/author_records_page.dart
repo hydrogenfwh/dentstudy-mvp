@@ -17,6 +17,7 @@ class AuthorRecordsPage extends StatefulWidget {
 
 class _AuthorRecordsPageState extends State<AuthorRecordsPage> {
   List<Map<String, dynamic>> records = [];
+  final search = TextEditingController();
   int? total;
   bool loading = false;
   final Set<String> downloadingSubmissions = <String>{};
@@ -29,6 +30,12 @@ class _AuthorRecordsPageState extends State<AuthorRecordsPage> {
   void initState() {
     super.initState();
     load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
   }
 
   Future<void> load() async {
@@ -98,6 +105,32 @@ class _AuthorRecordsPageState extends State<AuthorRecordsPage> {
         MaterialPageRoute(builder: (_) => ChatThreadPage(friend: profile)));
   }
 
+  Widget userDetails(Map<String, dynamic> item) {
+    final details = Text(
+        '${(item['university'] as String? ?? '').isEmpty ? '未填写院校' : item['university']}\n${item['email']}',
+        style: const TextStyle(height: 1.6));
+    final status = switch (item['passwordResetStatus']) {
+      'pending' => '等待用户设置新密码',
+      'completed' => '密码已重置',
+      'expired' => '重置链接已过期',
+      _ => null,
+    };
+    if (status == null) return details;
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          details,
+          const SizedBox(height: 6),
+          Text(status,
+              style: TextStyle(
+                  color: colors.primary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600))
+        ]);
+  }
+
   Widget record(Map<String, dynamic> item) => box(isUsers
       ? ListTile(
           contentPadding: EdgeInsets.zero,
@@ -109,9 +142,7 @@ class _AuthorRecordsPageState extends State<AuthorRecordsPage> {
               value: item['avatar'] as String? ?? 'book',
               vip: item['vipBadge'] == true),
           title: Text(item['nickname'] as String? ?? '齿间同学'),
-          subtitle: Text(
-              '${(item['university'] as String? ?? '').isEmpty ? '未填写院校' : item['university']}\n${item['email']}',
-              style: const TextStyle(height: 1.6)),
+          subtitle: userDetails(item),
           isThreeLine: true,
           trailing: const Icon(Icons.chevron_right))
       : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -164,38 +195,73 @@ class _AuthorRecordsPageState extends State<AuthorRecordsPage> {
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 820),
-                  child: RefreshIndicator(
-                      onRefresh: load,
-                      child: ListView.separated(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-                          itemCount: records.length + 1,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (_, index) {
-                            if (index < records.length)
-                              return record(records[index]);
-                            if (loading)
-                              return const Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Center(
-                                      child: CircularProgressIndicator()));
-                            if (error != null)
-                              return Column(children: [
-                                Text(error!,
-                                    style: const TextStyle(
-                                        color: Colors.blueGrey)),
-                                TextButton(onPressed: load, child: Text('重试'))
-                              ]);
-                            if (records.isEmpty)
-                              return Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                      isUsers ? '暂时还没有已注册用户。' : '暂时还没有投稿。',
-                                      textAlign: TextAlign.center));
-                            if (isUsers && total! > records.length)
-                              return Text('共 $total 人，当前展示 ${records.length} 人',
-                                  textAlign: TextAlign.center);
-                            return const SizedBox.shrink();
-                          }))))));
+                  child: Column(children: [
+                    if (isUsers)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                        child: TextField(
+                            controller: search,
+                            textInputAction: TextInputAction.search,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                                hintText: '按邮箱或昵称搜索',
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: search.text.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: tr('清空搜索'),
+                                        onPressed: () => setState(search.clear),
+                                        icon: const Icon(Icons.close)))),
+                      ),
+                    Expanded(child: recordList())
+                  ])))));
+
+  Widget recordList() {
+    final query = search.text.trim().toLowerCase();
+    final shown = isUsers && query.isNotEmpty
+        ? records
+            .where((item) =>
+                (item['email'] as String? ?? '')
+                    .toLowerCase()
+                    .contains(query) ||
+                (item['nickname'] as String? ?? '')
+                    .toLowerCase()
+                    .contains(query))
+            .toList()
+        : records;
+    return RefreshIndicator(
+        onRefresh: load,
+        child: ListView.separated(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+            itemCount: shown.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            itemBuilder: (_, index) {
+              if (index < shown.length) return record(shown[index]);
+              if (loading)
+                return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()));
+              if (error != null)
+                return Column(children: [
+                  Text(error!, style: const TextStyle(color: Colors.blueGrey)),
+                  TextButton(onPressed: load, child: Text('重试'))
+                ]);
+              if (isUsers && query.isNotEmpty && shown.isEmpty)
+                return const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('已加载的用户中没有匹配结果', textAlign: TextAlign.center));
+              if (records.isEmpty)
+                return Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(isUsers ? '暂时还没有已注册用户。' : '暂时还没有投稿。',
+                        textAlign: TextAlign.center));
+              if (isUsers && total! > records.length)
+                return Text('共 $total 人，已加载 ${records.length} 人',
+                    textAlign: TextAlign.center);
+              return const SizedBox.shrink();
+            }));
+  }
 }

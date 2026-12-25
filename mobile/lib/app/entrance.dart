@@ -1,13 +1,14 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'shared.dart';
+import 'tooth_viewer_stub.dart'
+    if (dart.library.js_interop) 'tooth_viewer_web.dart';
 import 'motion.dart';
 import 'language_selector.dart';
 import '../features/profile/profile_page.dart' show showAccountDialog;
 import '../features/profile/alipay_checkout.dart';
 
-/// A static web welcome screen. The application is already built underneath,
-/// so either action opens immediately without a second loading step.
+/// Keep the one-time welcome screen separate from the learning session.
 class Entrance extends StatefulWidget {
   final Widget child;
   const Entrance({super.key, required this.child});
@@ -92,15 +93,13 @@ class _EntranceState extends State<Entrance> {
     // learner is already signed in.  Returning visitors who signed out also
     // skip this one-time introduction and enter the local visitor view.
     if (!kIsWeb ||
+        Uri.base.queryParameters['account'] == 'delete' ||
         opened ||
         store.token.isNotEmpty ||
         store.hasCompletedWebWelcome) {
       return widget.child;
     }
-    return Stack(children: [
-      ExcludeFocus(child: ExcludeSemantics(child: widget.child)),
-      _WelcomeLayer(onStart: _start, onLogin: _login),
-    ]);
+    return _WelcomeLayer(onStart: _start, onLogin: _login);
   }
 }
 
@@ -182,7 +181,12 @@ class _WelcomeLayer extends StatelessWidget {
                                           onPressed: onLogin,
                                           icon:
                                               const Icon(Icons.person_outline),
-                                          label: Text(tr('登录 / 注册')))))
+                                          label: Text(tr('登录 / 注册'))))),
+                              const SizedBox(height: 8),
+                              TextButton(
+                                  key: const ValueKey('welcome-tooth-viewer'),
+                                  onPressed: openToothViewer,
+                                  child: Text(tr('3D 恒牙观察室')))
                             ]))))));
   }
 }

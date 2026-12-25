@@ -33,27 +33,42 @@ void main() {
     app.store.dailyReviewTarget = null;
   });
 
-  testWidgets('profile replaces three sections with a single settings entry',
+  testWidgets('profile opens bank disclosures and settings on separate routes',
       (tester) async {
-    await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: ProfilePage(onStart: (_) async {}))));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ProfilePage(onStart: (_) async {}, onPractice: () {}))));
     await tester.pumpAndSettle();
     expect(find.text('主题与外观'), findsNothing);
     expect(find.text('学习设置'), findsNothing);
-    expect(find.text('服务与规则'), findsNothing);
+    expect(find.byKey(const ValueKey('profile-policy-entry')), findsOneWidget);
     expect(find.text('关于题库'), findsNothing);
+    expect(find.text('上传 JSON 题库'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('profile-bank-entry')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('仅作者可见的私密审核箱'), findsOneWidget);
+    expect(find.textContaining('不会自动进入公开题库'), findsOneWidget);
+    expect(find.text('上传 JSON 题库'), findsOneWidget);
+    expect(find.text('我只有 Word / 纯文字'), findsNothing);
+    expect(find.text('Word / TXT 文件要求'), findsNothing);
+    expect(find.text('复制 AI 提示词'), findsOneWidget);
     expect(find.byKey(const ValueKey('question-bank-upload-stone-reward')),
         findsOneWidget);
     expect(find.text('每日上传成功'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     final entry = find.byKey(const ValueKey('profile-settings-entry'));
     await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
     await tester.tap(entry);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(find.text('主题与外观'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('学习设置'), 300);
     expect(find.text('学习设置'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('用户协议、隐私说明、版权投诉与数据删除'), 300);
+    await tester.scrollUntilVisible(
+        find.text('用户协议、隐私说明、版权投诉与数据删除').hitTestable(), 260);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('用户协议、隐私说明、版权投诉与数据删除'));
     await tester.pumpAndSettle();
     expect(find.byType(PolicyPage), findsOneWidget);
@@ -79,6 +94,7 @@ void main() {
             .value,
         isFalse);
     await tester.ensureVisible(find.text('每日学习目标'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('每日学习目标'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '35');
@@ -159,11 +175,14 @@ void main() {
             }));
   });
 
-  testWidgets('statistics keeps the threshold without small-sample copy',
+  testWidgets('statistics keeps weekly chart without the removed sections',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(body: StatisticsPage(onStart: (_) async {}))));
-    await tester.scrollUntilVisible(find.text('已作答客观题正确率低于 80%'), 300);
+    expect(find.text('近 7 天'), findsOneWidget);
+    expect(find.textContaining('学习看得见'), findsNothing);
+    expect(find.textContaining('下一步复盘'), findsNothing);
+    expect(find.textContaining('薄弱章节'), findsNothing);
     expect(find.textContaining('小样本仅供参考'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -188,6 +207,7 @@ void main() {
     await tester.pumpAndSettle();
     final settings = find.byKey(const ValueKey('profile-settings-entry'));
     await tester.ensureVisible(settings);
+    await tester.pumpAndSettle();
     await tester.tap(settings);
     await tester.pumpAndSettle();
 
@@ -198,6 +218,8 @@ void main() {
     }
 
     Future<void> choose(String label) async {
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, label));
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, label));
       await tester.pumpAndSettle();
     }

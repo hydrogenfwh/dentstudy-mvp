@@ -618,18 +618,29 @@ class StoneTests(unittest.TestCase):
         with server.connect() as db: self.assertEqual(stones.balance(db, 'a'), 0)
 
     def test_full_redemption_exact_price_idempotency_and_renewal(self):
-        self.seed()
-        data = {'planId': 'month', 'requestKey': 'redeem-test-key-0001', 'expectedPriceFen': 100}
+        self.seed(1290)
+        data = {'planId': 'month', 'requestKey': 'redeem-test-key-0001', 'expectedPriceFen': 990}
         with server.connect() as db:
             first = self.handler.stone_redeem(db, 'a', data)
-            self.assertEqual(first['stones'], 50)
+            self.assertEqual(first['stones'], 495)
             self.assertEqual(first, self.handler.stone_redeem(db, 'a', data))
-            self.assertEqual(stones.balance(db, 'a'), 950)
+            self.assertEqual(stones.balance(db, 'a'), 795)
             expiry = db.execute('SELECT expires_at FROM vip_memberships WHERE user_id=?', ('a',)).fetchone()[0]
-            second = self.handler.stone_redeem(db, 'a', {**data, 'requestKey': 'redeem-test-key-0002', 'expectedPriceFen': 690})
-            self.assertEqual(second['stones'], 345)
-            self.assertEqual(stones.balance(db, 'a'), 605)
+            second = self.handler.stone_redeem(db, 'a', {**data, 'requestKey': 'redeem-test-key-0002', 'expectedPriceFen': 1590})
+            self.assertEqual(second['stones'], 795)
+            self.assertEqual(stones.balance(db, 'a'), 0)
             self.assertGreater(db.execute('SELECT expires_at FROM vip_memberships WHERE user_id=?', ('a',)).fetchone()[0], expiry)
+
+    def test_legacy_redemption_replay_keeps_its_cost_and_consumes_intro(self):
+        self.seed(50)
+        data = {'planId': 'month', 'requestKey': 'redeem-legacy-0001', 'expectedPriceFen': 100}
+        with server.connect() as db:
+            with mock.patch.dict(server.VIP_PLAN_SPECS['month'], intro_price=100):
+                old = self.handler.stone_redeem(db, 'a', data)
+            self.assertEqual(old['stones'], 50)
+            self.assertEqual(self.handler.stone_redeem(db, 'a', data), old)
+            self.assertEqual(stones.balance(db, 'a'), 0)
+            self.assertEqual(server.resolve_vip_plan(db, 'a', 'month')['amount_fen'], 1590)
 
     def test_redemption_gate_balance_and_stale_quote(self):
         data = {'planId': 'month', 'requestKey': 'redeem-test-key-0001'}
@@ -641,8 +652,10 @@ class StoneTests(unittest.TestCase):
         with server.connect() as db:
             with mock.patch.object(server, 'STONE_REDEMPTIONS_OPEN', False):
                 with self.assertRaises(ValueError): self.handler.stone_redeem(db, 'a', data)
-            with self.assertRaises(ValueError): self.handler.stone_redeem(db, 'a', {**data, 'expectedPriceFen': 690})
-            db.rollback()
+            for quote in (100, 690, 1590):
+                with self.assertRaises(ValueError):
+                    self.handler.stone_redeem(db, 'a', {**data, 'expectedPriceFen': quote})
+                db.rollback()
             self.assertEqual(stones.balance(db, 'a'), 1000)
 
     def checkout(self, db, count=20):
@@ -654,22 +667,62 @@ class StoneTests(unittest.TestCase):
         self.seed(50)
         with server.connect() as db:
             first = self.checkout(db)
-            self.assertEqual(first['amountFen'], 60)  # ¥1 intro - 20 stones * 2 fen
+            self.assertEqual(first['amountFen'], 950)  # ¥9.90 intro - 20 stones * 2 fen
             self.assertEqual(self.checkout(db)['orderId'], first['orderId'])
             self.assertEqual(stones.balance(db, 'a'), 30)
             with self.assertRaises(ValueError): self.checkout(db, 21)
             with mock.patch.object(server, 'alipay_config', return_value={}), \
-                 mock.patch.object(server, 'call_alipay_api', return_value={'out_trade_no': first['orderId']}):
-                self.handler.alipay_close(db, 'a', {'orderId': first['orderId']})
+                 mock.patch.object(server, 'call_alipay_api', side_effect=[
+                     {'code': '10000', 'out_trade_no': first['orderId'], 'trade_status': 'WAIT_BUYER_PAY'},
+                     {'code': '10000', 'out_trade_no': first['orderId']}]) as gateway:
+                for _ in range(2):
+                    result = self.handler.alipay_close(db, 'a', {'orderId': first['orderId']})
+                    self.assertEqual(result['status'], 'closed')
+                self.assertEqual(gateway.call_count, 2)
             self.assertEqual(stones.balance(db, 'a'), 50)
             db.execute('BEGIN IMMEDIATE')
             stones.release(db, first['orderId'], self.day)
             self.assertEqual(stones.balance(db, 'a'), 50)
 
     def test_combo_verified_payment_does_not_deduct_again_and_refund_returns_stones(self):
+        self.check_combo_payment_and_refund(990, '9.50')
+
+    def test_monthly_intro_index_migrates_using_gross_price_across_releases(self):
+        import sqlite3
+
+        def insert(db, order_id, cash, count, total):
+            db.execute("""INSERT INTO payment_orders (id, user_id, provider,
+                amount_fen, status, created_at, membership_plan, stone_count, total_fen)
+                VALUES (?, 'a', 'alipay', ?, 'paid', ?, 'month', ?, ?)""",
+                (order_id, cash, server.utc_now(), count, total))
+
+        with server.connect() as db:
+            db.execute('DROP INDEX payment_orders_month_intro_v2')
+            db.execute("""CREATE UNIQUE INDEX payment_orders_month_intro_once
+                ON payment_orders(user_id) WHERE membership_plan='month'
+                AND amount_fen=100 AND status IN ('created','paid')""")
+            insert(db, 'old-intro', 100, 0, None)
+        server.initialize()
+        server.initialize()
+        with server.connect() as db:
+            # Regular renewals can leave the same cash due as either intro price.
+            insert(db, 'regular-100', 100, 745, 1590)
+            insert(db, 'regular-990', 990, 300, 1590)
+            with self.assertRaises(sqlite3.IntegrityError):
+                insert(db, 'second-intro', 950, 20, 990)
+            self.assertEqual(db.execute('SELECT count(*) FROM payment_orders').fetchone()[0], 3)
+
+    def test_legacy_combo_resumes_and_refunds_at_original_price(self):
+        self.check_combo_payment_and_refund(100, '0.60')
+
+    def check_combo_payment_and_refund(self, intro_price, refund_amount):
         self.seed(50)
         with server.connect() as db:
-            checkout = self.checkout(db)
+            with mock.patch.dict(server.VIP_PLAN_SPECS['month'], intro_price=intro_price):
+                checkout = self.checkout(db)
+            resumed = self.checkout(db)
+            self.assertEqual(resumed['orderId'], checkout['orderId'])
+            self.assertEqual(resumed['amountFen'], intro_price - 40)
             order = db.execute('SELECT * FROM payment_orders WHERE id=?', (checkout['orderId'],)).fetchone()
             now = datetime.now(timezone.utc)
             server.apply_paid_membership(db, order, 'alipay', 'trade_12345678', now)
@@ -678,13 +731,15 @@ class StoneTests(unittest.TestCase):
             db.commit()
             with mock.patch.object(server, 'alipay_config', return_value={}), \
                  mock.patch.object(server, 'call_alipay_api', return_value={
-                     'out_trade_no': order['id'], 'refund_fee': '0.60', 'fund_change': 'Y'}):
+                     'out_trade_no': order['id'], 'refund_fee': refund_amount, 'fund_change': 'Y'}) as gateway:
                 self.handler.alipay_refund(db, 'a', {'orderId': order['id']})
+                self.assertEqual(gateway.call_args.args[1]['refund_amount'], refund_amount)
             self.assertEqual(stones.balance(db, 'a'), 50)
+            self.assertEqual(server.resolve_vip_plan(db, 'a', 'month')['amount_fen'], 1590)
 
     def test_invalid_combo_and_failed_transaction_leave_balance_intact(self):
         self.seed(10)
-        for count in [-1, True, 0.5, 11, 50, 51]:
+        for count in [-1, True, 0.5, 11, 495, 496]:
             with server.connect() as db:
                 with self.assertRaises(ValueError): self.checkout(db, count)
                 db.rollback()

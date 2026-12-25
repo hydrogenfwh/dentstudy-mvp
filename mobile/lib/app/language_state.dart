@@ -37,6 +37,14 @@ String tr(String source) {
   if (schoolCount != null) return '${schoolCount.group(1)} resources · ${tr(schoolCount.group(2)!)}';
   final bundleCount = RegExp(r'^(\d+) 个合并资料包 · 按科目整理$').firstMatch(source);
   if (bundleCount != null) return '${bundleCount.group(1)} combined resource packs · organized by subject';
+  final renewal = RegExp(r'^(?:首月 ¥([0-9]+(?:\.[0-9]+)?)[，；]之后)?每月 ¥([0-9]+(?:\.[0-9]+)?)，手动续费，不自动扣款$').firstMatch(source);
+  if (renewal != null) {
+    final first = renewal.group(1);
+    final rate = '¥${renewal.group(2)} per month';
+    return first == null
+        ? '$rate. Manual renewal; no automatic charge.'
+        : 'First month ¥$first; $rate thereafter. Manual renewal; no automatic charge.';
+  }
   final durationPlan = RegExp(r'^(\d+) 个月有效，不自动续费$').firstMatch(source);
   if (durationPlan != null) return 'Valid for ${durationPlan.group(1)} months; no automatic renewal';
   final stoneCount = RegExp(r'^(\d+) 颗石头$').firstMatch(source);
@@ -189,6 +197,7 @@ const _english = <String, String>{
   '牙周病学': 'Periodontology',
   '𬌗学': 'Occlusion',
   '温州医科大学': 'Wenzhou Medical University',
+  '浙江大学': 'Zhejiang University',
   '大连医科大学': 'Dalian Medical University',
   '历年真题': 'Past exam papers',
   '历年真题（回忆版）': 'Past exam papers (recalled)',
@@ -201,8 +210,6 @@ const _english = <String, String>{
   '半年卡': 'Six-month plan',
   '年卡': 'Annual plan',
   '终身 VIP': 'Lifetime VIP',
-  '首月 ¥1；之后每月 ¥6.9，手动续费，不自动扣款': 'First month ¥1; ¥6.9 per month thereafter. Manual renewal; no automatic charge.',
-  '每月 ¥6.9，手动续费，不自动扣款': '¥6.9 per month. Manual renewal; no automatic charge.',
   '一次付费，永久有效，不自动续费': 'One payment, valid for life; no automatic renewal.',
   '暂无作答': 'No answers yet',
   '尚未开始': 'Not started',
@@ -245,6 +252,8 @@ const _english = <String, String>{
   '学情': 'Progress',
   '我的': 'Me',
   '联系作者': 'Contact author',
+  '3D 牙模': '3D Teeth',
+  '3D 恒牙观察室': '3D tooth viewer',
   '每天学一点，记牢一点。': 'Learn a little every day. Remember it for good.',
   '登录后会安全保持登录状态，不保存明文密码。':
       'Your sign-in stays secure. Plain-text passwords are never stored.',
@@ -261,11 +270,24 @@ const _english = <String, String>{
   // Authentication.
   '创建学习账号': 'Create your account',
   '登录学习账号': 'Sign in',
+  '找回密码': 'Forgot password?',
+  '请输入注册邮箱，通过邮件中的链接设置新密码。':
+      'Enter the email address you registered with. Follow the link in the email to set a new password.',
+  '注册邮箱': 'Registered email',
+  '请输入有效的邮箱地址': 'Enter a valid email address.',
+  '暂时无法发送，请稍后重试或联系作者。':
+      'Unable to send right now. Try again later or contact the site owner.',
+  '如该邮箱已注册，请查收 DENTSTUDY 邮件。链接 30 分钟内有效，只能使用一次。未收到时请检查垃圾邮件。':
+      'If this address is registered, look for an email from DENTSTUDY. The link works once and expires in 30 minutes. Check your spam folder if needed.',
+  '返回登录': 'Back to sign in',
+  '发送重置邮件': 'Send reset email',
+  '重新发送': 'Resend',
+  '发送中…': 'Sending…',
   '邮箱': 'Email',
   '密码（至少10位）': 'Password (at least 10 characters)',
   '确认密码': 'Confirm password',
-  '务必记住密码，目前忘记密码无法找回！！！':
-      'Please keep your password safe. Password recovery is not available yet.',
+  '请使用本人常用邮箱，重置密码时需要接收邮件。':
+      'Use an email address you can access to receive password reset links.',
   '记住登录状态': 'Keep me signed in',
   '密码仅交由浏览器或系统密码管理器保存':
       'Passwords are saved only by your browser or system password manager.',
@@ -345,6 +367,15 @@ const _english = <String, String>{
   '开始今日计划': "Start today's plan",
   '继续上次练习': 'Continue last session',
   '上次练习': 'Last session',
+  '续练题目暂不可用': 'Questions unavailable',
+  '恢复原题库后可继续练习。也可以移除这份草稿，已保存的学习记录会保留。':
+      'Restore the original question bank to resume, or remove this draft. Your saved study history will be kept.',
+  '保留草稿': 'Keep draft',
+  '移除草稿': 'Remove draft',
+  '继续剩余题目': 'Continue with available questions',
+  '当前目录暂无题目，请返回选择其他章节。': 'There are no questions here. Go back to choose another chapter.',
+  '本题已提交': 'Answer submitted',
+  '作答请控制在 20000 字以内': 'Keep your answer within 20,000 characters.',
   '考研': 'Postgraduate entrance exam',
   '本科期末': 'Undergraduate finals',
   '执医': 'Medical practitioner exam',
@@ -371,6 +402,9 @@ const _english = <String, String>{
   '查看已收录': 'View available questions',
   '套卷练习': 'Mock-paper practice',
   '全部学科': 'All subjects',
+  '请选择学科': 'Select a subject',
+  '请先选择学科': 'Select a subject first',
+  '全部章节': 'All chapters',
   '章节目录': 'Chapter list',
   '开始练习': 'Start practice',
   '选择练习模式': 'Choose a practice mode',
@@ -770,8 +804,6 @@ const _english = <String, String>{
       'That token amount is not valid. Check your balance and discount amount.',
   '石头出发，VIP 到家！': 'Tokens sent — VIP is on its way!',
   '努力攒的石头，现在派上用场': 'Put your hard-earned tokens to use',
-  '1 羟基磷灰石抵 ¥0.02；例如 ¥6.90 = 345 颗。':
-      '1 hydroxyapatite token = ¥0.02; for example, ¥6.90 = 345 tokens.',
   'VIP 权益：全题库学习、每日新题不限量、小齿深度思考及跨设备学习记录同步。':
       'VIP includes the full question bank, unlimited new questions each day, Xiaochi deep thinking, and cross-device learning-record sync.',
 };

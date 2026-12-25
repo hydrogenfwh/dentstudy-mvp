@@ -10,6 +10,8 @@
 
 👉 **[打开齿间 DentStudy](https://dentstudy.uno)**
 
+忘记密码时，在「我的 → 登录 / 注册」选择「找回密码」，填入注册邮箱。打开 DENTSTUDY 发来的邮件，在 30 分钟内设置新密码。链接只能使用一次。请勿向任何人提供密码或转发重置链接。部署者可查看[发信配置](docs/DEPLOYMENT.md#密码重置邮件)。
+
 ### 第一次使用，可以这样开始
 
 1. 打开网站，选择访客模式，或登录已有账号。
@@ -118,7 +120,13 @@
 
 个人页消息入口和底部“我的”共用 `StudyStore.socialUnreadCount`，私信按对话未读数统计、通知按服务端未读总数统计，避免把私信通知重复计算。前台每10秒检查一次，恢复前台/切换账号会刷新；后台暂停检查。只打开“我的”或消息列表不会把未看的内容当作已读，实际打开对话、查看通知后同步消除相应红点；仍有其他未读则继续提醒。失败保留已确认的未读状态，读后过期请求不能重新点亮，退出或换号不显示前一账号的提醒。此功能是应用内红点，不是浏览器/系统推送。
 
-## 考研院校资料（2026-10-24）
+## 考研院校资料（2026-12-21）
+
+「题库 → 考研 → 按学校分类」收录大连医科大学、温州医科大学和浙江大学。温医大新版 352 资料按 2007—2026 年和复试分列，375 个题号按原标注展开为 478 条年份记录，保留 10 科讲义。浙大 2003—2026 年共 832 条原文记录，部分年份仅有回忆要点。院校资料仅供阅读，不参与刷题判分。
+
+院校真题按北京时间自然年滚动开放当年及前两年。服务端逐份核验 VIP。公开目录包含题名、年份和受控接口路径，公开正文分片只包含资料包。部署时须同时保留后端私有文件 `backend/school_private/exams.json`，该文件不进 Git 和 Web 资源。重建时使用 pypdf 6.21.4，在已有私有库的工作目录运行 `python3 scripts/import_school_exams.py <温医大新版PDF> <浙大PDF>`。脚本核对两份文件的指纹，并从既有私有库保留大连医科大学的真题。
+
+### 院校资料历史记录（2026-10-24，温医大真题和打包方法已更新）
 
 题库 → 考研 → 按学校分类，提供大连医科大学、温州医科大学，各自分为“历年真题（回忆版）”与按科目合并的“资料包”。这部分是独立的资料阅读资产 `mobile/assets/school_library.json`，不改变可判分题库、题目ID或作答历史。
 
@@ -323,7 +331,7 @@ flutter build appbundle --release --dart-define=API_URL=https://your-api.example
 flutter build ipa --release --dart-define=API_URL=https://your-api.example.com
 ```
 
-Git 远程仓库为 `stein-wang0226/dentstudy-mvp`。`.github/workflows/check.yml` 定义后端检查、Flutter 分析/测试以及 Android 调试包构建；当前本地改版不代表已推送或远程 CI 已通过。
+Git 远程仓库为 `git@github.com:hydrogenfwh/dentstudy-mvp.git`。`.github/workflows/check.yml` 定义后端检查、Flutter 分析/测试以及 Android 调试包构建；当前本地改版不代表已推送或远程 CI 已通过。
 
 ## 演示验收路径
 

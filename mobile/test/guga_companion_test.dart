@@ -158,9 +158,8 @@ void main() {
     expect(find.byTooltip('关闭大肥鱼聊天'), findsOneWidget);
     await app.store.setCompanionAppearance('guga');
     await tester.pump(const Duration(milliseconds: 550)); await tester.pump();
-    final ignored = tester.widgetList<IgnorePointer>(find.ancestor(
-        of: find.byTooltip('关闭咕嘎聊天'), matching: find.byType(IgnorePointer)));
-    expect(ignored.any((widget) => widget.ignoring), isTrue);
+    expect(find.byTooltip('关闭咕嘎聊天'), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
     expect(find.byType(GugaAvatar), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink()); await tester.pump();
   });

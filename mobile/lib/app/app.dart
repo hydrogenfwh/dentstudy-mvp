@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'shared.dart';
+import 'tooth_viewer_stub.dart'
+    if (dart.library.js_interop) 'tooth_viewer_web.dart';
 import 'entrance.dart';
 import 'theme_surfaces.dart';
 import 'glass_refraction.dart';
@@ -28,7 +30,6 @@ import '../features/practice/session_summary.dart';
 import '../features/practice/deep_session.dart';
 import '../features/practice/batch_session.dart';
 import '../features/practice/speed_session.dart';
-import '../models.dart';
 
 class DentStudy extends StatelessWidget {
   const DentStudy({super.key});
@@ -164,6 +165,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _libraryKey.currentState?.returnToTracks();
     }
     if (_tabController.hasClients) {
+      // A tap across several tabs should not build all intermediate pages.
+      if ((value - tab).abs() > 1) {
+        _tabController.jumpToPage(value);
+        return;
+      }
       _tabController.animateToPage(value,
           duration: const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic);
@@ -178,12 +184,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Timer? socialTimer;
   bool socialPollingPaused = false;
   String socialPollingAccount = '';
+  bool _companionWasEnabled = false;
   void _storeChanged() {
     if (mounted) setState(() {});
     final account = '${store.userId}:${store.token}';
-    if (socialPollingAccount != account) {
+    final changedAccount = socialPollingAccount != account;
+    final enabledNow = store.xiaochiEnabled && !_companionWasEnabled;
+    _companionWasEnabled = store.xiaochiEnabled;
+    if (changedAccount) {
       socialPollingAccount = account;
       unawaited(store.refreshSocialUnread());
+      // A sign-in from the welcome page can change the account without
+      // switching tabs. Don't leave Today's action disabled until the next tick.
+      if (tab == 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && tab == 0 && socialPollingAccount == account) {
+            unawaited(safely(context, _ensurePlan));
+          }
+        });
+      }
+    }
+    if (store.xiaochiEnabled && (changedAccount || enabledNow)) {
       unawaited(store.refreshCompanionAccess());
     }
     if (store.stoneNotices.isNotEmpty) {
@@ -219,7 +240,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) unawaited(store.refreshSocialUnread());
-      if (mounted) unawaited(store.refreshCompanionAccess());
+      if (mounted && store.xiaochiEnabled) {
+        unawaited(store.refreshCompanionAccess());
+      }
       if (openDeletion && mounted) {
         await Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => AccountDeletionPage(
@@ -227,10 +250,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         return;
       }
       await _ensurePlan();
-      if (store.token.isNotEmpty && mounted) await safely(context, store.sync);
+      if (store.token.isNotEmpty && mounted) await _syncLearning();
       await _ensurePlan();
     });
-    dayTimer = Timer.periodic(const Duration(minutes: 1), (_) => _ensurePlan());
+    _companionWasEnabled = store.xiaochiEnabled;
+    dayTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!socialPollingPaused && tab == 0) unawaited(_ensurePlan());
+    });
     socialPollingAccount = '${store.userId}:${store.token}';
     socialTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!socialPollingPaused) unawaited(store.refreshSocialUnread());
@@ -252,9 +278,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     socialPollingPaused = state != AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
       unawaited(store.refreshSocialUnread());
-      unawaited(store.refreshCompanionAccess());
+      if (store.xiaochiEnabled) unawaited(store.refreshCompanionAccess());
       _ensurePlan();
-      if (store.token.isNotEmpty) safely(context, store.sync);
+      if (store.token.isNotEmpty) unawaited(_syncLearning());
+    }
+  }
+
+  // Keep transport details out of the UI. Neither a failed request nor
+  // session expiry clears local study history.
+  Future<void> _syncLearning() async {
+    final owner = store.userId;
+    try {
+      await store.sync();
+    } catch (_) {
+      if (!mounted || store.userId != owner) return;
+      message(
+          context,
+          store.needsSignIn
+              ? tr('学习记录保存在本机，重新登录后继续同步。')
+              : usesEnglish
+                  ? 'Sync incomplete. Progress is saved on this device.'
+                  : '同步未完成，进度已保存在本机。');
     }
   }
 
@@ -264,8 +308,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       await plan.ensure(next: next);
     } finally {
+      // savePlan already notifies listeners when the plan actually changes.
       preparing = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -277,23 +321,43 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (mounted) await showCheckinCalendar(context);
   }
 
-  Future<void> _today() async {
-    if (opening || preparing || choosingMode) return;
+  Future<void> _today({bool quick = false}) async {
+    if (opening || preparing || choosingMode || store.deletingAccount) return;
+    final account = store.userId;
     await _ensurePlan();
-    if (!mounted) return;
-    final drafts =
-        store.drafts.values.where((d) => d['kind'] == 'today').toList();
-    if (drafts.isNotEmpty) {
-      await _resume(drafts.first);
+    if (!mounted || account != store.userId) return;
+    final draft = plan.todayDraft;
+    if (draft != null) {
+      await _resume(draft);
       return;
     }
-    if (plan.remainingNew.isEmpty) await _ensurePlan(next: true);
-    final qs = plan.remainingNew;
+    var qs = plan.remainingNew;
+    if (qs.isEmpty) {
+      await _ensurePlan(next: true);
+      if (!mounted || account != store.userId) return;
+      qs = plan.remainingNew;
+    }
     if (qs.isEmpty) {
       if (mounted) message(context, '本轮计划已完成，暂时没有新的学习任务。');
       return;
     }
     if (!mounted || choosingMode) return;
+    if (quick) {
+      final shortSet = plan.quickSet(qs);
+      if (shortSet.isEmpty) {
+        message(
+            context,
+            usesEnglish
+                ? 'No quick questions left. Open the daily plan to choose a mode.'
+                : '当前没有可速刷的新题，请打开今日计划选择其他模式。');
+        return;
+      }
+      await _start(PracticeRequest(shortSet,
+          mode: 'speed',
+          kind: 'today',
+          label: usesEnglish ? 'Quick practice' : '今日速刷'));
+      return;
+    }
     choosingMode = true;
     String? mode;
     try {
@@ -312,13 +376,38 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> _resume(Map<String, dynamic> draft) async {
     final originalIds = List<String>.from(draft['questionIds'] as List? ?? []);
     final qs = store.resolveQuestions(originalIds);
-    if (qs.isEmpty) {
-      await store.discardDraft(draft['id'] as String);
-      if (mounted) message(context, '上次练习中的题目已不在当前题库，旧续练记录已自动清理。');
-      return;
-    }
     var usableDraft = draft;
-    if (qs.length != originalIds.length) {
+    if (qs.isEmpty || qs.length != originalIds.length) {
+      if (choosingMode || opening) return;
+      choosingMode = true;
+      final bool? proceed;
+      try {
+        proceed = await showDialog<bool>(
+            context: context,
+            builder: (dialog) => AlertDialog(
+                  title: Text(tr('续练题目暂不可用')),
+                  content: Text(qs.isEmpty
+                      ? tr('恢复原题库后可继续练习。也可以移除这份草稿，已保存的学习记录会保留。')
+                      : usesEnglish
+                          ? '${originalIds.length - qs.length} questions are unavailable. Keep your draft to retry later, or skip them to continue.'
+                          : '有 ${originalIds.length - qs.length} 道题暂不可用。保留草稿可稍后重试，继续则跳过这些题。'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: Text(qs.isEmpty ? tr('移除草稿') : tr('继续剩余题目'))),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: Text(tr('保留草稿'))),
+                  ],
+                ));
+      } finally {
+        choosingMode = false;
+      }
+      if (proceed != true || !mounted) return;
+      if (qs.isEmpty) {
+        await safely(context, () => store.discardDraft(draft['id'] as String));
+        return;
+      }
       final available = qs.map((q) => q.id).toSet();
       final oldIndex = (draft['index'] as num? ?? 0)
           .toInt()
@@ -350,10 +439,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             .clamp(0, qs.length - 1)
             .toInt(),
       };
-      if (mounted) {
-        message(context,
-            '已跳过 ${originalIds.length - qs.length} 道不再提供的旧题，继续剩余 ${qs.length} 题。');
-      }
     }
     await _start(PracticeRequest(qs,
         mode: usableDraft['practiceMode'] as String? ?? 'deep',
@@ -362,27 +447,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         kind: usableDraft['kind'] as String? ?? 'custom',
         label: usableDraft['label'] as String? ?? '上次练习',
         draft: usableDraft));
-  }
-
-  List<Question> _yesterdayQuestions({bool wrongOnly = false}) {
-    final yesterday = dayOf(DateTime.now().subtract(const Duration(days: 1)));
-    final ids = <String>{};
-    for (final event in store.events) {
-      final at = event['at'];
-      if (event['kind'] != 'review' || at is! String) continue;
-      try {
-        if (dayOf(DateTime.parse(at)) == yesterday &&
-            event['questionId'] is String) {
-          ids.add(event['questionId'] as String);
-        }
-      } catch (_) {}
-    }
-    final questions = store.resolveQuestions(ids);
-    return wrongOnly
-        ? questions
-            .where((q) => store.learning.states[q.id]?.wrong == true)
-            .toList()
-        : questions;
   }
 
   Future<void> _reviewYesterday() async {
@@ -394,8 +458,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await _resume(drafts.first);
       return;
     }
-    final all = _yesterdayQuestions();
-    final wrong = _yesterdayQuestions(wrongOnly: true);
+    final review = plan.review;
+    final all = review.yesterday;
+    final wrong = review.yesterdayWrong;
     if (all.isEmpty) {
       if (mounted) message(context, '昨天没有可复习的作答记录。');
       return;
@@ -573,11 +638,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
     }
     if (!mounted) return;
-    if (store.token.isNotEmpty) unawaited(safely(context, store.sync));
-    if (action == PracticeAction.home) _selectTab(0);
-    if (action == PracticeAction.next) {
+    if (store.token.isNotEmpty) unawaited(_syncLearning());
+    if (action == PracticeAction.home || action == PracticeAction.next) {
+      // Close only the study detail above the tabs. System back leaves it open.
+      Navigator.of(context).popUntil((route) =>
+          route.settings != ProfilePage.studyDetail &&
+          route.settings != NotebooksPage.subjectDetail);
       _selectTab(0);
-      await _today();
+      if (action == PracticeAction.next) await _today();
     }
     if (action == PracticeAction.mistakes && journal != null) {
       final record =
@@ -618,16 +686,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         width: 28, height: 28, fit: BoxFit.cover)),
                 const SizedBox(width: 9),
                 Text('齿间', style: TextStyle(fontWeight: FontWeight.w800)),
-                const SizedBox(width: 9),
-                const Flexible(
-                    child: Text('DENTSTUDY',
-                        style: TextStyle(fontSize: 10, letterSpacing: 2)))
+                if (!kIsWeb || MediaQuery.sizeOf(context).width >= 480) ...[
+                  const SizedBox(width: 9),
+                  const Flexible(
+                      child: Text('DENTSTUDY',
+                          style: TextStyle(fontSize: 10, letterSpacing: 2)))
+                ]
               ]),
               actions: [
-                TextButton.icon(
-                    onPressed: () => _showContactAuthor(context),
-                    icon: const Icon(Icons.mail_outline, size: 19),
-                    label: Text(tr('联系作者'))),
+                if (kIsWeb)
+                  TextButton(
+                      key: const ValueKey('tooth-viewer-entry'),
+                      onPressed: openToothViewer,
+                      style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .primary
+                              .withAlpha(20)),
+                      child: Text(tr('3D 牙模'))),
+                if (kIsWeb &&
+                    MediaQuery.sizeOf(context).width <
+                        MediaQuery.textScalerOf(context).scale(usesEnglish ? 430 : 360))
+                  IconButton(
+                      tooltip: tr('联系作者'),
+                      onPressed: () => _showContactAuthor(context),
+                      icon: const Icon(Icons.mail_outline, size: 20))
+                else
+                  TextButton.icon(
+                      onPressed: () => _showContactAuthor(context),
+                      icon: const Icon(Icons.mail_outline, size: 19),
+                      label: Text(tr('联系作者'))),
                 const SizedBox(width: 8)
               ]),
           body: GlassContentViewport(
@@ -645,6 +734,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   TodayPage(
                       plan: plan,
                       onPlan: _today,
+                      onQuickPractice: () => _today(quick: true),
                       onReviewYesterday: _reviewYesterday,
                       onCustom: _custom,
                       onResume: _resume,
@@ -683,7 +773,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ),
                   NotebooksPage(onStart: _start),
                   StatisticsPage(onStart: _start),
-                  ProfilePage(onStart: _start),
+                  ProfilePage(
+                      onStart: _start,
+                      onPractice: () async {
+                        final draft = plan.nextDraft;
+                        if (draft != null && draft['kind'] != 'today') {
+                          await _resume(draft);
+                        } else {
+                          await _today();
+                        }
+                      }),
                 ],
               )),
           bottomNavigationBar: AnimatedSize(
@@ -694,7 +793,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 : _navigation(),
           ),
         ),
-        const XiaochiAssistant(),
+        if (store.xiaochiEnabled) XiaochiAssistant(key: ValueKey(store.userId)),
       ]));
 
   Widget _navigation() {
@@ -749,7 +848,7 @@ void _showContactAuthor(BuildContext context) => showModalBottomSheet<void>(
                 child: ListView(
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
                     children: [
-                      Text('联系作者',
+                      Text(tr('联系作者'),
                           style: TextStyle(
                               fontSize: 22, fontWeight: FontWeight.w800)),
                       const SizedBox(height: 8),
@@ -772,6 +871,14 @@ void _showContactAuthor(BuildContext context) => showModalBottomSheet<void>(
                           icon: const Icon(Icons.copyright_outlined),
                           label: Text('版权投诉与数据删除')),
                       const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                          key: const ValueKey('contact-business-license'),
+                          onPressed: () => showBusinessLicense(sheetContext),
+                          icon: const Icon(Icons.badge_outlined),
+                          label: Text(usesEnglish
+                              ? 'View business license'
+                              : '查看营业执照')),
+                      const SizedBox(height: 18),
                       Text('微信', style: TextStyle(fontWeight: FontWeight.bold)),
                       const SizedBox(height: 6),
                       Text('扫描二维码添加好友；请在好友申请中注明来意，例如“DentStudy 用户反馈”。',

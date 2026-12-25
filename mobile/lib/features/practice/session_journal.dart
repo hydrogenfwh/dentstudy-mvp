@@ -49,11 +49,21 @@ class SessionJournal with WidgetsBindingObserver {
   List<Question> get questions => request.questions;
   Set<String> get saved =>
       Set<String>.from(store.drafts[id]?['saved'] ?? data['saved'] ?? []);
-  Map<String, String> get answers => {
-        for (final entry in (data['answers'] as Map? ?? {}).entries)
-          if (entry.key is String && entry.value is String)
-            entry.key as String: entry.value as String,
-      };
+  Map<String, String> get answers {
+    final raw = data['answers'];
+    if (raw is! Map) return {};
+    final committed = saved;
+    final result = <String, String>{};
+    for (final question in questions) {
+      final value = raw[question.id];
+      if (value is! String) continue;
+      final answer = committed.contains(question.id)
+          ? value
+          : question.restoreAnswer(value);
+      if (answer != null) result[question.id] = answer;
+    }
+    return result;
+  }
 
   Future<void> open() async {
     await store.saveDraft({...data});
@@ -69,12 +79,14 @@ class SessionJournal with WidgetsBindingObserver {
     });
   }
 
-  Future<void> capture(Map<String, dynamic> state) async {
-    if (completed || closed || _finishing != null) return;
-    await _capture(state);
+  Future<String?> capture(Map<String, dynamic> state) async {
+    if (completed || closed || _finishing != null) return null;
+    return _capture(state);
   }
 
-  Future<void> _capture(Map<String, dynamic> state) async {
+  // Each caller gets its own write result. Only the latest capture controls
+  // checkpointReady because auto-save and navigation can overlap.
+  Future<String?> _capture(Map<String, dynamic> state) async {
     final version = ++_checkpointVersion;
     if (state.isNotEmpty) checkpointReady.value = false;
     final persisted = store.drafts[id] ?? data;
@@ -99,11 +111,14 @@ class SessionJournal with WidgetsBindingObserver {
         error = null;
         checkpointReady.value = true;
       }
+      return null;
     } catch (e) {
+      final failure = '续练记录保存失败：$e';
       if (version == _checkpointVersion) {
-        error = '续练记录保存失败：$e';
+        error = failure;
         checkpointReady.value = false;
       }
+      return failure;
     }
   }
 
@@ -114,8 +129,8 @@ class SessionJournal with WidgetsBindingObserver {
     if (completed) return;
     clock.stop();
     try {
-      await _capture({...state, 'finished': true});
-      if (error != null) throw Exception(error);
+      final failure = await _capture({...state, 'finished': true});
+      if (failure != null) throw Exception(failure);
       await store.finishSession(id,
           {...data, 'finishedAt': DateTime.now().toUtc().toIso8601String()});
       completed = true;
@@ -143,8 +158,8 @@ class SessionJournal with WidgetsBindingObserver {
     clock.stop();
     try {
       if (data['finished'] == true) await finish();
-      await capture({});
-      if (error != null) throw Exception(error);
+      final failure = await capture({});
+      if (failure != null) throw Exception(failure);
     } finally {
       closed = true;
       clock.stop();

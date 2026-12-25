@@ -82,15 +82,14 @@ class _BatchStudySessionState extends State<BatchStudySession> {
 
   Question get question => widget.questions[index];
   int get _firstUnanswered => widget.questions
-      .indexWhere((item) => (answers[item.id] ?? '').trim().isEmpty);
+      .indexWhere((item) => !item.acceptsAnswer(answers[item.id]));
 
   Future<bool> _confirmLeave() async {
     if (busy || leaving) return false;
     if (finished) return true;
     super.setState(() => busy = true);
     try {
-      await widget.journal.capture(snapshot());
-      final error = widget.journal.error;
+      final error = await widget.journal.capture(snapshot());
       if (error == null) return true;
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -107,42 +106,22 @@ class _BatchStudySessionState extends State<BatchStudySession> {
         finished ||
         reviewing ||
         expected.id != question.id ||
-        (answers[expected.id] ?? '').trim().isEmpty) {
+        !expected.acceptsAnswer(answers[expected.id])) {
       return;
     }
     if (index + 1 < widget.questions.length) {
-      setState(() {
-        busy = true;
-        index++;
-      });
-      try {
-        await widget.journal.capture(snapshot());
-        if (widget.journal.error != null) {
-          throw Exception(widget.journal.error);
-        }
-      } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('续练记录保存失败，请重试：$error')));
-        }
-      } finally {
-        if (mounted) setState(() => busy = false);
-      }
+      await _moveTo(index + 1);
       return;
     }
     final firstUnanswered = _firstUnanswered;
     if (firstUnanswered != -1) {
-      setState(() => index = firstUnanswered);
+      await _moveTo(firstUnanswered);
       return;
     }
-    for (final item in widget.questions) {
-      if (item.answer != null && answers[item.id] != item.answer) {
-        grades[item.id] = 'wrong';
-      }
-    }
-    setState(() {
-      reviewing = true;
-      index = 0;
+    await _moveTo(0, reviewGrades: {
+      for (final item in widget.questions)
+        if (item.answer != null && answers[item.id] != item.answer)
+          item.id: 'wrong',
     });
   }
 
@@ -155,23 +134,7 @@ class _BatchStudySessionState extends State<BatchStudySession> {
       return;
     }
     if (index + 1 < widget.questions.length) {
-      setState(() {
-        busy = true;
-        index++;
-      });
-      try {
-        await widget.journal.capture(snapshot());
-        if (widget.journal.error != null) {
-          throw Exception(widget.journal.error);
-        }
-      } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('续练记录保存失败，请重试：$error')));
-        }
-      } finally {
-        if (mounted) setState(() => busy = false);
-      }
+      await _moveTo(index + 1);
       return;
     }
     final ungraded =
@@ -179,7 +142,45 @@ class _BatchStudySessionState extends State<BatchStudySession> {
     if (ungraded == -1) {
       _submit();
     } else {
-      setState(() => index = ungraded);
+      await _moveTo(ungraded);
+    }
+  }
+
+  Future<void> _moveTo(int target, {Map<String, String>? reviewGrades}) async {
+    super.setState(() => busy = true);
+    final current = snapshot();
+    try {
+      final error = await widget.journal.capture({
+        ...current,
+        'index': target,
+        if (reviewGrades != null) ...{
+          'reviewing': true,
+          'grades': reviewGrades
+        },
+      });
+      if (error != null) {
+        // A failed capture keeps the proposed cursor in journal.data. Revert
+        // it too, so a background tick cannot save a move the UI rejected.
+        await widget.journal.capture(current);
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(error)));
+        }
+        return;
+      }
+      if (mounted) {
+        super.setState(() {
+          index = target;
+          if (reviewGrades != null) {
+            reviewing = true;
+            grades
+              ..clear()
+              ..addAll(reviewGrades);
+          }
+        });
+      }
+    } finally {
+      if (mounted) super.setState(() => busy = false);
     }
   }
 
@@ -269,7 +270,6 @@ class _BatchStudySessionState extends State<BatchStudySession> {
         caption: tr('完成作答后统一看解析'),
       ),
       PracticeQuestionStem(question: item),
-      QuestionTools(question: item, store: widget.store),
       if (item.isMultipleChoice)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -295,7 +295,15 @@ class _BatchStudySessionState extends State<BatchStudySession> {
           minLines: 3,
           maxLines: 6,
           enabled: !busy,
-          decoration: InputDecoration(labelText: tr('写下你的分析要点')),
+          decoration: InputDecoration(
+            labelText: tr('写下你的分析要点'),
+            errorText: selected != null &&
+                    selected.runes.length > Question.maxWrittenAnswerLength
+                ? (usesEnglish
+                    ? 'Use up to 20,000 characters.'
+                    : '作答请控制在 20000 字以内')
+                : null,
+          ),
           onChanged: (value) {
             if (!busy) setState(() => answers[item.id] = value);
           },
@@ -304,13 +312,14 @@ class _BatchStudySessionState extends State<BatchStudySession> {
       PracticeNavigation(
         previous: _previous(item, review: false),
         next: FilledButton(
-          onPressed: busy || (selected ?? '').trim().isEmpty
+          onPressed: busy || !item.acceptsAnswer(selected)
               ? null
               : () => _nextQuestion(item),
           child:
               Text(tr(index + 1 == widget.questions.length ? '完成作答' : '下一题')),
         ),
       ),
+      QuestionTools(question: item, store: widget.store),
     ];
   }
 
@@ -333,11 +342,6 @@ class _BatchStudySessionState extends State<BatchStudySession> {
         caption: tr('解析与评级'),
       ),
       PracticeQuestionStem(question: item),
-      QuestionTools(question: item, store: widget.store),
-      if (item.answer != null)
-        for (final option in item.options.entries)
-          PracticeOption(
-              question: item, option: option, answer: answer, revealed: true),
       Text('${tr('你的作答：')}${answer.isEmpty ? tr('未作答') : answer}'),
       const SizedBox(height: 8),
       PracticeExplanation(
@@ -367,7 +371,7 @@ class _BatchStudySessionState extends State<BatchStudySession> {
               label: Text(tr(choice.$1)),
               selected: grade == choice.$2,
               materialTapTargetSize: MaterialTapTargetSize.padded,
-              onSelected: busy
+              onSelected: busy || widget.journal.saved.contains(item.id)
                   ? null
                   : (_) {
                       if (!busy && question.id == item.id && reviewing) {
@@ -386,6 +390,20 @@ class _BatchStudySessionState extends State<BatchStudySession> {
           child: Text(tr(busy ? '保存中…' : nextLabel)),
         ),
       ),
+      if (item.answer != null)
+        ExpansionTile(
+          title: Text(usesEnglish ? 'Review options' : '查看选项'),
+          tilePadding: EdgeInsets.zero,
+          children: [
+            for (final option in item.options.entries)
+              PracticeOption(
+                  question: item,
+                  option: option,
+                  answer: answer,
+                  revealed: true),
+          ],
+        ),
+      QuestionTools(question: item, store: widget.store),
       QuestionLearningSupport(question: item, store: widget.store),
     ];
   }
@@ -395,7 +413,7 @@ class _BatchStudySessionState extends State<BatchStudySession> {
             ? null
             : () {
                 if (!busy && reviewing == review && question.id == item.id) {
-                  setState(() => index--);
+                  _moveTo(index - 1);
                 }
               },
         child: Text(tr('上一题')),
